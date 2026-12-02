@@ -211,7 +211,12 @@ class LLMService:
 
         normalized_task = (task or "").strip().lower()
         if normalized_task in self.LIGHT_TASKS:
-            return self.light_model, None
+            fallback = (
+                self.heavy_model
+                if self.heavy_model and self.heavy_model != self.light_model
+                else None
+            )
+            return self.light_model, fallback
 
         if normalized_task in self.HEAVY_TASKS:
             fallback = (
@@ -246,11 +251,22 @@ class LLMService:
             message = f"{message} ({detail})"
         return GeminiQuotaError(message, retry_after_seconds=retry_after)
 
-    def _invoke_model(self, model_name, prompt, schema_name, schema, allow_retries=True):
-        attempts = self.max_retries if allow_retries else 1
+    @classmethod
+    def _is_timeout_error(cls, error):
+        text = cls._error_text(error).lower()
+        return any(
+            term in text
+            for term in ("timeout", "timed out", "readtimeout", "connecttimeout", "deadline exceeded")
+        )
+
+    def _invoke_model(self, model_name, prompt, schema_name, schema, allow_retries=False):
+        # Cap retries per model to at most 1 quick retry (max 2 total attempts)
+        # so calls never stall for minutes.
+        attempts = min(2, max(1, self.max_retries)) if allow_retries else 1
         last_error = None
 
         for attempt in range(attempts):
+            started = time.monotonic()
             try:
                 response = self.client.models.generate_content(
                     model=model_name,
@@ -262,6 +278,11 @@ class LLMService:
                             disable=True
                         ),
                     ),
+                )
+                elapsed = time.monotonic() - started
+                print(
+                    f"[LLMService] model={model_name} schema={schema_name} "
+                    f"status=ok elapsed={elapsed:.2f}s"
                 )
 
                 if not response.text:
@@ -287,9 +308,14 @@ class LLMService:
                 raise
 
             except Exception as error:
+                elapsed = time.monotonic() - started
                 last_error = error
                 error_type = self._classify_error(error)
                 retry_after = self._retry_after_seconds(error)
+                print(
+                    f"[LLMService] model={model_name} schema={schema_name} "
+                    f"error={error_type} elapsed={elapsed:.2f}s detail={error}"
+                )
 
                 if error_type == "quota":
                     cooldown = (
@@ -310,13 +336,17 @@ class LLMService:
                         f"with model '{model_name}': {error}"
                     ) from error
 
+                # Never retry or sleep on timeouts; fail fast so fallback can run.
+                if self._is_timeout_error(error):
+                    break
+
                 if attempt < attempts - 1:
                     wait_seconds = (
                         retry_after
                         if retry_after is not None
                         else self.retry_delay * (2 ** attempt)
                     )
-                    time.sleep(min(wait_seconds, 60))
+                    time.sleep(min(wait_seconds, 3.0))
 
         retry_after = self._retry_after_seconds(last_error)
         raise GeminiTemporaryError(

@@ -1,16 +1,25 @@
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import WorkflowStepper from "../components/WorkflowStepper";
+import { isSubjectExpired, loadSubjects } from "../utils/subjectsStorage";
 
 const API_URL = "http://localhost:5000";
 
 const typeFields = [
-    ["mcq_count", "Regular MCQ"],
-    ["true_false_count", "True / False"],
-    ["statement_mcq_count", "Statement MCQ"],
-    ["fill_blank_count", "Fill in the Blank"],
-    ["short_answer_count", "Short Answer"]
+    { key: "mcq_count", label: "Regular MCQ" },
+    { key: "true_false_count", label: "True / False (Simple)" },
+    { key: "statement_mcq_count", label: "Statement True/False MCQ" },
+    {
+        key: "fill_blank_count",
+        label: "Fill in the Blank",
+        note: "1 blank per question; 1-character typo tolerance supported during evaluation"
+    },
+    {
+        key: "short_answer_count",
+        label: "Short Answer",
+        note: "Objective mode: expects concise 1–5 word answers; longer answers require teacher review"
+    }
 ];
 
 const bloomFields = [
@@ -23,14 +32,16 @@ const bloomFields = [
 ];
 
 const initial = {
-    mcq_count: 2,
+    mcq_count: 1,
     true_false_count: 1,
     statement_mcq_count: 1,
     fill_blank_count: 1,
     short_answer_count: 0,
     difficulty: "Medium",
+    marks_per_question: 1,
+    special_instructions: "",
     remember_count: 1,
-    understand_count: 2,
+    understand_count: 1,
     apply_count: 1,
     analyze_count: 1,
     evaluate_count: 0,
@@ -54,16 +65,44 @@ async function readResponse(response) {
 
 export default function GenerateQuestions() {
     const navigate = useNavigate();
+
+    const activeSubjects = useMemo(
+        () => loadSubjects().filter(s => !isSubjectExpired(s)),
+        []
+    );
+
     const [files, setFiles] = useState([]);
     const [values, setValues] = useState(initial);
     const [title, setTitle] = useState(sessionStorage.getItem("examTitle") || "");
-    const [subject, setSubject] = useState(sessionStorage.getItem("examSubject") || "");
+    const [selectedSubjectId, setSelectedSubjectId] = useState(() => {
+        const storedId = sessionStorage.getItem("examSubjectId");
+        const storedName = sessionStorage.getItem("examSubject");
+        const matched =
+            activeSubjects.find(s => s.id === storedId) ||
+            activeSubjects.find(s => s.name === storedName);
+        return matched ? matched.id : (activeSubjects[0]?.id || "");
+    });
+    const [confirmSubject, setConfirmSubject] = useState("");
     const [dragging, setDragging] = useState(false);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
 
+    const selectedSubject = useMemo(
+        () => activeSubjects.find(s => s.id === selectedSubjectId) || null,
+        [activeSubjects, selectedSubjectId]
+    );
+
+    const isSubjectConfirmed = Boolean(
+        selectedSubject && confirmSubject.trim() === selectedSubject.name.trim()
+    );
+    const hasSubjectMismatch = Boolean(
+        selectedSubject && confirmSubject.trim() && !isSubjectConfirmed
+    );
+    const hasInvalidTwoMarkDifficulty =
+        Number(values.marks_per_question) === 2 && values.difficulty === "Low";
+
     const totalQuestions = useMemo(
-        () => typeFields.reduce((sum, [key]) => sum + Number(values[key]), 0),
+        () => typeFields.reduce((sum, field) => sum + Number(values[field.key]), 0),
         [values]
     );
     const totalBloom = useMemo(
@@ -120,8 +159,15 @@ export default function GenerateQuestions() {
         setError("");
 
         if (!title.trim()) return setError("Enter an exam title.");
+        if (!selectedSubject) return setError("Add and select an active subject first.");
+        if (!isSubjectConfirmed) {
+            return setError("Re-type the exact selected subject name to confirm.");
+        }
         if (!files.length) return setError("Upload at least one PDF.");
         if (totalQuestions < 1) return setError("Select at least one question.");
+        if (hasInvalidTwoMarkDifficulty) {
+            return setError("2-mark questions require Medium or High difficulty. Please increase difficulty to Medium or High.");
+        }
         if (totalBloom !== totalQuestions) {
             return setError(`Bloom total (${totalBloom}) must equal question total (${totalQuestions}).`);
         }
@@ -145,7 +191,8 @@ export default function GenerateQuestions() {
             sessionStorage.setItem("conceptGraph", JSON.stringify(data.conceptGraph));
             sessionStorage.setItem("generationSettings", JSON.stringify(values));
             sessionStorage.setItem("examTitle", title.trim());
-            sessionStorage.setItem("examSubject", subject.trim());
+            sessionStorage.setItem("examSubject", selectedSubject.name);
+            sessionStorage.setItem("examSubjectId", selectedSubject.id);
             sessionStorage.setItem("sourceFiles", JSON.stringify(data.sourceFiles || []));
 
             navigate("/select-concepts");
@@ -179,7 +226,7 @@ export default function GenerateQuestions() {
                                 <p className="eyebrow">Step 1 of 4</p>
                                 <h1>Configure &amp; Upload Material</h1>
                                 <p className="workflow-step">
-                                    Provide exam metadata, upload course PDFs, and set your question blueprint.
+                                    Select a verified class subject, upload digital PDFs, and configure your blueprint.
                                 </p>
                             </div>
                         </header>
@@ -189,27 +236,79 @@ export default function GenerateQuestions() {
                                 <section>
                                     <div className="section-title-row">
                                         <span className="section-number">01</span>
-                                        <h2>Exam details</h2>
+                                        <h2>Exam details &amp; subject confirmation</h2>
                                     </div>
-                                    <div className="form-grid">
-                                        <label>
-                                            Exam title
-                                            <input
-                                                placeholder="e.g. Unit 3 Middleware Assessment"
-                                                value={title}
-                                                onChange={e => setTitle(e.target.value)}
-                                                required
-                                            />
-                                        </label>
-                                        <label>
-                                            Subject
-                                            <input
-                                                placeholder="e.g. Distributed Computing"
-                                                value={subject}
-                                                onChange={e => setSubject(e.target.value)}
-                                            />
-                                        </label>
-                                    </div>
+
+                                    {activeSubjects.length === 0 ? (
+                                        <div className="notice-box" style={{ marginTop: 0 }}>
+                                            <p style={{ margin: "0 0 12px" }}>
+                                                No active (non-expired) subjects are registered yet. Add a subject
+                                                before creating an exam.
+                                            </p>
+                                            <Link to="/subjects" className="primary-button">
+                                                Add a Subject first
+                                            </Link>
+                                        </div>
+                                    ) : (
+                                        <>
+                                            <div className="form-grid" style={{ marginBottom: "18px" }}>
+                                                <label>
+                                                    Exam title
+                                                    <input
+                                                        placeholder="e.g. Unit 3 Middleware Assessment"
+                                                        value={title}
+                                                        onChange={e => setTitle(e.target.value)}
+                                                        required
+                                                    />
+                                                </label>
+                                                <label>
+                                                    Active subject
+                                                    <select
+                                                        value={selectedSubjectId}
+                                                        onChange={e => {
+                                                            setSelectedSubjectId(e.target.value);
+                                                            setConfirmSubject("");
+                                                        }}
+                                                    >
+                                                        {activeSubjects.map(subj => (
+                                                            <option key={subj.id} value={subj.id}>
+                                                                {subj.name} ({subj.courseCode})
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                </label>
+                                            </div>
+
+                                            <div className="subject-confirm-box">
+                                                <label>
+                                                    Confirm Subject Name
+                                                    <input
+                                                        placeholder={
+                                                            selectedSubject
+                                                                ? `Type "${selectedSubject.name}" to confirm`
+                                                                : "Re-type exact subject name"
+                                                        }
+                                                        value={confirmSubject}
+                                                        onChange={e => setConfirmSubject(e.target.value)}
+                                                    />
+                                                </label>
+                                                <p className="subject-confirm-warning">
+                                                    Warning: Re-type the exact subject name to confirm. Selecting the wrong
+                                                    subject will assign this exam to the wrong class.
+                                                </p>
+                                                {isSubjectConfirmed && (
+                                                    <div className="match-badge" style={{ marginTop: "8px" }}>
+                                                        ✓ Exact subject name confirmed
+                                                    </div>
+                                                )}
+                                                {hasSubjectMismatch && (
+                                                    <div className="field-error" style={{ marginTop: "8px" }}>
+                                                        Subject confirmation does not match &ldquo;{selectedSubject?.name}&rdquo;.
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </>
+                                    )}
                                 </section>
 
                                 <section>
@@ -244,7 +343,12 @@ export default function GenerateQuestions() {
                                             </svg>
                                         </span>
                                         <strong>Drop PDF files here or click to browse</strong>
-                                        <span>PDF only · Maximum 5 files · 25 MB each · 100 MB combined</span>
+                                        <span className="upload-limit-warning">
+                                            PDF only · Maximum 5 files · 25 MB each · 100 MB combined
+                                        </span>
+                                        <span className="upload-ocr-warning">
+                                            Do not upload handwritten or scanned image PDFs — only digital text-based PDFs are supported.
+                                        </span>
                                         <input
                                             type="file"
                                             accept=".pdf,application/pdf"
@@ -285,6 +389,18 @@ export default function GenerateQuestions() {
                                             </button>
                                         </div>
                                     ))}
+
+                                    <div className="special-instructions-block">
+                                        <label>
+                                            Special Instructions (optional)
+                                            <textarea
+                                                rows={3}
+                                                placeholder="e.g., Focus on architecture and real-world use cases; avoid trivial acronym definitions; keep questions conceptual."
+                                                value={values.special_instructions}
+                                                onChange={e => update("special_instructions", e.target.value)}
+                                            />
+                                        </label>
+                                    </div>
                                 </section>
 
                                 <section>
@@ -293,12 +409,12 @@ export default function GenerateQuestions() {
                                         <h2>Question types</h2>
                                     </div>
                                     <div className="count-grid">
-                                        {typeFields.map(([key, label]) => (
-                                            <label key={key}>
-                                                {label}
+                                        {typeFields.map(field => (
+                                            <label key={field.key} className="question-type-field">
+                                                <span>{field.label}</span>
                                                 <select
-                                                    value={values[key]}
-                                                    onChange={e => update(key, Number(e.target.value))}
+                                                    value={values[field.key]}
+                                                    onChange={e => update(field.key, Number(e.target.value))}
                                                 >
                                                     {Array.from({ length: 51 }, (_, n) => (
                                                         <option value={n} key={n}>
@@ -306,11 +422,17 @@ export default function GenerateQuestions() {
                                                         </option>
                                                     ))}
                                                 </select>
+                                                {field.note && (
+                                                    <small className="field-helper-note">{field.note}</small>
+                                                )}
                                             </label>
                                         ))}
                                     </div>
                                     <div className="total-line">
-                                        <span>Total questions (1 mark each)</span>
+                                        <span>
+                                            Total questions ({Number(values.marks_per_question) || 1}{" "}
+                                            {Number(values.marks_per_question) === 2 ? "marks" : "mark"} each)
+                                        </span>
                                         <strong>{totalQuestions}</strong>
                                     </div>
                                 </section>
@@ -318,7 +440,7 @@ export default function GenerateQuestions() {
                                 <section>
                                     <div className="section-title-row">
                                         <span className="section-number">04</span>
-                                        <h2>Difficulty</h2>
+                                        <h2>Difficulty &amp; marking</h2>
                                     </div>
                                     <div className="form-grid">
                                         <label>
@@ -332,7 +454,22 @@ export default function GenerateQuestions() {
                                                 <option>High</option>
                                             </select>
                                         </label>
+                                        <label>
+                                            Marks per question
+                                            <select
+                                                value={values.marks_per_question}
+                                                onChange={e => update("marks_per_question", Number(e.target.value))}
+                                            >
+                                                <option value={1}>1 mark</option>
+                                                <option value={2}>2 marks</option>
+                                            </select>
+                                        </label>
                                     </div>
+                                    {hasInvalidTwoMarkDifficulty && (
+                                        <div className="error-box" role="alert">
+                                            2-mark questions require Medium or High difficulty. Please increase difficulty to Medium or High.
+                                        </div>
+                                    )}
                                 </section>
 
                                 <section>
@@ -370,7 +507,16 @@ export default function GenerateQuestions() {
 
                                 <div className="workflow-actions">
                                     <span />
-                                    <button className="primary-button" type="submit" disabled={loading}>
+                                    <button
+                                        className="primary-button"
+                                        type="submit"
+                                        disabled={
+                                            loading ||
+                                            activeSubjects.length === 0 ||
+                                            !isSubjectConfirmed ||
+                                            hasInvalidTwoMarkDifficulty
+                                        }
+                                    >
                                         {loading
                                             ? "Analysing uploaded material..."
                                             : "Analyse material and continue"}

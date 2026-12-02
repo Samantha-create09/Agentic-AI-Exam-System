@@ -1,4 +1,5 @@
 
+import hashlib
 import json
 import os
 import tempfile
@@ -78,18 +79,38 @@ class StorageService:
         with self.lock:
             return self._read()["generations"].get(generation_id)
 
-    def find_cached_analysis(self, content_hash):
-        if not content_hash:
+    def find_cached_analysis(self, content_hash, extracted_text=None):
+        if not content_hash and not extracted_text:
             return None
         with self.lock:
-            generations = self._read()["generations"].values()
-            matches = [
-                record for record in generations
-                if record.get("content_hash") == content_hash
-                and record.get("extracted_text")
-                and isinstance(record.get("concept_graph"), dict)
-                and "concepts" in record["concept_graph"]
-            ]
+            data = self._read()
+            generations = data["generations"].values()
+            matches = []
+            backfilled = False
+
+            for record in generations:
+                rec_text = record.get("extracted_text")
+                graph = record.get("concept_graph")
+                if not rec_text or not isinstance(graph, dict) or "concepts" not in graph:
+                    continue
+
+                rec_hash = record.get("content_hash")
+                if not rec_hash:
+                    rec_hash = hashlib.sha256(rec_text.encode("utf-8")).hexdigest()
+                    if (content_hash and rec_hash == content_hash) or (
+                        extracted_text and rec_text == extracted_text
+                    ):
+                        record["content_hash"] = rec_hash
+                        backfilled = True
+
+                if (content_hash and rec_hash == content_hash) or (
+                    extracted_text and rec_text == extracted_text
+                ):
+                    matches.append(record)
+
+            if backfilled:
+                self._write(data)
+
             if not matches:
                 return None
             matches.sort(key=lambda r: r.get("updated_at", ""), reverse=True)

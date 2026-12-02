@@ -7,6 +7,7 @@ import {
 
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
+import Subjects from "./pages/Subjects";
 import CreateExam from "./pages/CreateExam";
 import GenerateQuestions from "./pages/GenerateQuestions";
 import SelectConcepts from "./pages/SelectConcepts";
@@ -20,6 +21,7 @@ function App() {
             <Routes>
                 <Route path="/" element={<Login />} />
                 <Route path="/dashboard" element={<Dashboard />} />
+                <Route path="/subjects" element={<Subjects />} />
                 <Route path="/create-exam" element={<CreateExam />} />
                 <Route
                     path="/upload-material"

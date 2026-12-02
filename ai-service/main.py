@@ -1,17 +1,19 @@
 
 import copy
 import hashlib
+import io
+import json
 import os
 import re
 import traceback
 import uuid
 import random
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from agents.concept_agent import ConceptAgent
@@ -20,6 +22,15 @@ from agents.balance_agent import BalanceAgent
 from agents.validation_agent import ValidationAgent
 from services.pdf_service import extract_text_from_pdf, extract_text_from_pdfs
 from services.google_forms_service import GoogleFormsService
+from services.email_service import (
+    generate_student_template_bytes,
+    parse_student_upload,
+    send_student_invitations,
+)
+from services.gradebook_service import (
+    get_gradebook_path,
+    sync_subject_gradebook,
+)
 from services.llm_service import GeminiQuotaError, GeminiTemporaryError
 from services.storage_service import storage_service
 
@@ -106,6 +117,8 @@ class GenerateRequest(BaseModel):
     fill_blank_count: int = 0
     short_answer_count: int = 0
     difficulty: Literal["Low", "Medium", "High"] = "Medium"
+    marks_per_question: Literal[1, 2] = 1
+    special_instructions: str = ""
     bloom_distribution: dict[str, int]
 
 
@@ -154,6 +167,12 @@ class GoogleFormRequest(BaseModel):
     title: str
     description: str = ""
     questions: list[QuestionModel]
+
+
+class GradebookSyncRequest(BaseModel):
+    subject: dict
+    students: list[dict] = Field(default_factory=list)
+    exams: list[dict] = Field(default_factory=list)
 
 
 def _save_uploads(uploaded_files):
@@ -274,6 +293,11 @@ def _validate_counts(request):
     if total < 1:
         raise HTTPException(400, "Request at least one question.")
 
+    if request.marks_per_question == 2 and request.difficulty == "Low":
+        raise HTTPException(
+            400, "2-mark questions require Medium or High difficulty."
+        )
+
     bloom = {
         level: int(request.bloom_distribution.get(level, 0))
         for level in question_agent.BLOOM_LEVELS
@@ -285,17 +309,19 @@ def _validate_counts(request):
     return type_counts, bloom, total
 
 
-def _run_quality_checks(questions, type_counts, bloom):
+def _run_quality_checks(questions, type_counts, bloom, marks_per_question=1):
     balance = balance_agent.check_balance(
         questions=questions,
         expected_bloom_distribution=bloom,
         expected_type_distribution=type_counts
     )
-    validation = validation_agent.validate_questions(questions)
+    validation = validation_agent.validate_questions(
+        questions, expected_marks=marks_per_question
+    )
     return balance, validation
 
 
-def _attach_sources(questions, concept_names, pages):
+def _attach_sources(questions, concept_names, pages, marks_per_question=1):
     fallback_source = {
         "files": sorted({p["file"] for p in pages}),
         "pages": sorted({p["page"] for p in pages})
@@ -313,7 +339,7 @@ def _attach_sources(questions, concept_names, pages):
         question["question_id"] = (
             question.get("question_id") or str(uuid.uuid4())
         )
-        question["marks"] = 1
+        question["marks"] = 2 if int(marks_per_question) == 2 else 1
 
     return questions
 
@@ -346,7 +372,9 @@ async def analyze_material(files: list[UploadFile] = File(...)):
 
         source_files = [item["filename"] for item in uploads]
         content_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        cached_record = storage_service.find_cached_analysis(content_hash)
+        cached_record = storage_service.find_cached_analysis(
+            content_hash, extracted_text=text
+        )
 
         if cached_record is not None:
             graph = copy.deepcopy(cached_record["concept_graph"])
@@ -397,9 +425,12 @@ async def analyze_material(files: list[UploadFile] = File(...)):
         }
     except HTTPException:
         raise
-    except (GeminiQuotaError, GeminiTemporaryError):
+    except (GeminiQuotaError, GeminiTemporaryError) as exc:
+        traceback.print_exc()
+        print("Material analysis Gemini error:", exc)
         raise
     except Exception as exc:
+        traceback.print_exc()
         print("Material analysis error:", exc)
         raise HTTPException(500, str(exc))
     finally:
@@ -499,15 +530,24 @@ def generate_questions(request: GenerateRequest):
             short_answer_count=type_counts["SHORT_ANSWER"],
             difficulty=request.difficulty,
             bloom_distribution=bloom,
-            concept_graph={"selected_concepts": names}
+            concept_graph={"selected_concepts": names},
+            marks_per_question=request.marks_per_question,
+            special_instructions=request.special_instructions,
         )
 
-        questions = _attach_sources(questions, names, pages)
+        questions = _attach_sources(
+            questions, names, pages, marks_per_question=request.marks_per_question
+        )
         random.shuffle(questions)
         for number, question in enumerate(questions, 1):
             question["number"] = number
 
-        balance, validation = _run_quality_checks(questions, type_counts, bloom)
+        balance, validation = _run_quality_checks(
+            questions,
+            type_counts,
+            bloom,
+            marks_per_question=request.marks_per_question,
+        )
         if not balance.get("valid") or not validation.get("valid"):
             return {
                 "success": False,
@@ -524,6 +564,8 @@ def generate_questions(request: GenerateRequest):
                 "type_counts": type_counts,
                 "bloom_distribution": bloom,
                 "difficulty": request.difficulty,
+                "marks_per_question": request.marks_per_question,
+                "special_instructions": request.special_instructions,
                 "total_questions": total
             },
             "selected_concept_ids": request.selected_concept_ids,
@@ -607,6 +649,12 @@ def retry_question(request: QuestionRetryRequest):
             for page in matching_pages
         )
 
+        settings = record.get("settings", {})
+        marks_per_question = 2 if int(
+            original.get("marks") or settings.get("marks_per_question", 1)
+        ) == 2 else 1
+        special_instructions = settings.get("special_instructions", "")
+
         type_key = original["type"]
         bloom_key = original["bloomLevel"]
         counts = {t: int(t == type_key) for t in question_agent.QUESTION_TYPES}
@@ -628,13 +676,15 @@ def retry_question(request: QuestionRetryRequest):
                 "to the study material, text, passage, slides, or notes.\n"
                 f"Previous question: {original['question']}\n"
                 f"Teacher feedback: {request.feedback}"
-            )
+            ),
+            marks_per_question=marks_per_question,
+            special_instructions=special_instructions,
         )
         replacement = replacement_list[0]
         replacement["question_id"] = request.question_id
         replacement["source"] = original.get("source")
         replacement["number"] = original.get("number")
-        replacement["marks"] = 1
+        replacement["marks"] = marks_per_question
 
         questions[index] = replacement
         storage_service.update_generation(request.generation_id, {
@@ -690,6 +740,8 @@ def retry_paper(request: PaperRetryRequest):
         names = record.get("selected_concept_names", [])
         counts = settings["type_counts"]
         bloom = settings["bloom_distribution"]
+        marks_per_question = 2 if int(settings.get("marks_per_question", 1)) == 2 else 1
+        special_instructions = settings.get("special_instructions", "")
 
         questions = question_agent.generate_questions(
             text=source_text,
@@ -701,14 +753,20 @@ def retry_paper(request: PaperRetryRequest):
             difficulty=settings["difficulty"],
             bloom_distribution=bloom,
             concept_graph={"selected_concepts": names},
-            retry_reason=request.feedback
+            retry_reason=request.feedback,
+            marks_per_question=marks_per_question,
+            special_instructions=special_instructions,
         )
-        questions = _attach_sources(questions, names, pages)
+        questions = _attach_sources(
+            questions, names, pages, marks_per_question=marks_per_question
+        )
         random.shuffle(questions)
         for number, question in enumerate(questions, 1):
             question["number"] = number
 
-        balance, validation = _run_quality_checks(questions, counts, bloom)
+        balance, validation = _run_quality_checks(
+            questions, counts, bloom, marks_per_question=marks_per_question
+        )
         storage_service.update_generation(request.generation_id, {
             "questions": questions,
             "status": "questions_generated"
@@ -765,7 +823,7 @@ def deploy_google_form(request: GoogleFormRequest):
 
         questions = [q.model_dump() for q in request.questions]
         for q in questions:
-            q["marks"] = 1
+            q["marks"] = 2 if q.get("marks") == 2 else 1
 
         service = GoogleFormsService()
         result = service.deploy_quiz(
@@ -800,3 +858,146 @@ def get_generation_status(generation_id: str):
         "paper_retry_count": record.get("paper_retry_count", 0),
         "status": record.get("status")
     }
+
+
+# ============================================================
+# FEATURE 1: STUDENT TEMPLATE & BULK IMPORT + INVITATIONS
+# ============================================================
+
+@app.get("/api/subjects/student-template")
+def download_student_template():
+    content = generate_student_template_bytes()
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": 'attachment; filename="student_import_template.xlsx"'
+        },
+    )
+
+
+@app.post("/api/subjects/import-students")
+async def import_students(
+    file: UploadFile = File(...),
+    subject_name: str = Form(""),
+    course_code: str = Form(""),
+    degree: str = Form(""),
+    academic_year: str = Form(""),
+    expiry_date: str = Form(""),
+    existing_emails: str = Form("[]"),
+    send_invites: bool = Form(True),
+):
+    try:
+        if expiry_date.strip():
+            try:
+                exp = date.fromisoformat(expiry_date.strip())
+                if exp < date.today():
+                    raise HTTPException(
+                        400,
+                        "Cannot import students into an expired subject.",
+                    )
+            except ValueError:
+                pass
+
+        try:
+            parsed_existing = json.loads(existing_emails or "[]")
+            if not isinstance(parsed_existing, list):
+                parsed_existing = []
+        except json.JSONDecodeError:
+            parsed_existing = []
+
+        filename = os.path.basename(file.filename or "")
+        ext = os.path.splitext(filename)[1].lower()
+        if ext not in (".xlsx", ".xlsm", ".csv"):
+            raise HTTPException(
+                400,
+                "Unsupported file format. Please upload an .xlsx or .csv file.",
+            )
+
+        content = await file.read()
+        if not content:
+            raise HTTPException(400, "The uploaded spreadsheet is empty.")
+        if len(content) > 10 * 1024 * 1024:
+            raise HTTPException(400, "Spreadsheet exceeds 10 MB limit.")
+
+        parsed = parse_student_upload(
+            filename=filename,
+            file_bytes=content,
+            existing_emails=parsed_existing,
+        )
+
+        added_students = parsed["addedStudents"]
+        if send_invites:
+            email_report = send_student_invitations(
+                {
+                    "name": subject_name,
+                    "courseCode": course_code,
+                    "degree": degree,
+                    "academicYear": academic_year,
+                },
+                added_students,
+            )
+        else:
+            email_report = {
+                "configured": True,
+                "sent": 0,
+                "failed": [],
+                "message": "Email invitations skipped.",
+            }
+
+        return {
+            "success": True,
+            "addedStudents": added_students,
+            "skippedCount": parsed["skippedCount"],
+            "invalidRows": parsed["invalidRows"],
+            "emailReport": email_report,
+        }
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:
+        traceback.print_exc()
+        raise HTTPException(500, str(exc))
+
+
+# ============================================================
+# FEATURE 2: MASTER GRADEBOOK SYNC & EXCEL DOWNLOAD
+# ============================================================
+
+@app.post("/api/results/sync-gradebook")
+def sync_gradebook(request: GradebookSyncRequest):
+    try:
+        return sync_subject_gradebook(
+            subject=request.subject,
+            students=request.students,
+            exams=request.exams,
+        )
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:
+        traceback.print_exc()
+        raise HTTPException(500, str(exc))
+
+
+@app.get("/api/results/download-gradebook/{subject_key}")
+def download_gradebook(subject_key: str):
+    try:
+        file_path = get_gradebook_path(subject_key)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+    if not os.path.exists(file_path):
+        raise HTTPException(
+            404,
+            "Master gradebook not found yet. Sync marks from Google Forms first.",
+        )
+
+    filename = os.path.basename(file_path)
+    return FileResponse(
+        path=file_path,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename=filename,
+    )

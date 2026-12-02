@@ -1,6 +1,14 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
+import WorkflowStepper from "../components/WorkflowStepper";
+import {
+  loadPublishedExams,
+  loadSubjects,
+  savePublishedExams,
+} from "../utils/subjectsStorage";
+
+const API_URL = "http://localhost:5000";
 
 const readSession = (key, fallback) => {
   try {
@@ -11,49 +19,139 @@ const readSession = (key, fallback) => {
   }
 };
 
+async function api(url, body) {
+  const response = await fetch(`${API_URL}${url}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message || data.detail || "Google Form deployment failed.");
+  }
+  return data;
+}
+
 function PublishedExams() {
+  const location = useLocation();
+  const navigate = useNavigate();
+
   const [exams, setExams] = useState([]);
+  const [publishing, setPublishing] = useState(false);
+  const [publishedResult, setPublishedResult] = useState(null);
+  const [error, setError] = useState("");
+
+  const pendingQuestions = useMemo(
+    () => readSession("generatedQuestions", []),
+    []
+  );
+  const settings = useMemo(
+    () => readSession("generationSettings", {}),
+    []
+  );
+  const examTitle = sessionStorage.getItem("examTitle") || "Examination";
+  const examSubject = sessionStorage.getItem("examSubject") || "";
+  const examSubjectId = sessionStorage.getItem("examSubjectId") || "";
+  const subjects = useMemo(() => loadSubjects(), []);
+  const linkedSubject = useMemo(
+    () =>
+      subjects.find((s) => s.id === examSubjectId) ||
+      subjects.find((s) => s.name === examSubject) ||
+      null,
+    [subjects, examSubjectId, examSubject]
+  );
+
+  const isPublishStage =
+    new URLSearchParams(location.search).get("stage") === "publish";
+  const isPendingPublish =
+    sessionStorage.getItem("pendingPublish") === "true" &&
+    Array.isArray(pendingQuestions) &&
+    pendingQuestions.length > 0;
+  const showStep4 =
+    isPublishStage || isPendingPublish || Boolean(publishedResult);
+
+  const marksPerQuestion = useMemo(() => {
+    if (pendingQuestions.length > 0 && pendingQuestions[0]?.marks) {
+      return Number(pendingQuestions[0].marks);
+    }
+    return Number(settings.marks_per_question || 1);
+  }, [pendingQuestions, settings.marks_per_question]);
+
+  const totalMarks = useMemo(
+    () =>
+      pendingQuestions.reduce(
+        (sum, q) => sum + Number(q.marks || marksPerQuestion || 1),
+        0
+      ),
+    [pendingQuestions, marksPerQuestion]
+  );
 
   useEffect(() => {
-    const saved = readSession("publishedExams", []);
-    const latest = readSession("publishedForm", null);
+    const list = loadPublishedExams();
+    setExams(list);
+    savePublishedExams(list);
+  }, []);
 
-    let list = Array.isArray(saved) ? [...saved] : [];
-
-    if (latest && latest.formUrl) {
-      const existingIndex = list.findIndex(
-        (exam) => exam.formUrl === latest.formUrl
-      );
-
-      const latestExam = {
-        ...latest,
-        title:
-          latest.title ||
-          latest.formTitle ||
-          latest.name ||
-          "Published exam",
-        publishedAt: latest.publishedAt || new Date().toISOString(),
-      };
-
-      if (existingIndex >= 0) {
-        list[existingIndex] = {
-          ...list[existingIndex],
-          ...latestExam,
-        };
-      } else {
-        list.unshift(latestExam);
-      }
+  async function handlePublish() {
+    setError("");
+    if (!pendingQuestions.length) {
+      setError("There are no reviewed questions ready to publish.");
+      return;
     }
 
-    list = list.filter(
-      (exam, index, all) =>
-        exam.formUrl &&
-        all.findIndex((item) => item.formUrl === exam.formUrl) === index
-    );
+    setPublishing(true);
+    try {
+      const data = await api("/api/deploy-google-form", {
+        title: examTitle,
+        description: examSubject,
+        questions: pendingQuestions.map((q) => ({
+          question: q.question,
+          type: q.type,
+          options: q.options || [],
+          correctAnswer: q.correctAnswer || "",
+          acceptedAnswers: q.acceptedAnswers || [],
+          marks: Number(q.marks || marksPerQuestion) === 2 ? 2 : 1,
+          bloomLevel: q.bloomLevel,
+          difficulty: q.difficulty,
+          concept: q.concept || "",
+          explanation: q.explanation || "",
+        })),
+      });
 
-    setExams(list);
-    sessionStorage.setItem("publishedExams", JSON.stringify(list));
-  }, []);
+      const form = data.form || {};
+      const formUrl = form.formUrl || form.responderUri || "";
+      const publishedExam = {
+        ...form,
+        formUrl,
+        editUrl: form.editUrl || "",
+        title: form.title || examTitle,
+        formTitle: form.title || examTitle,
+        subjectId: linkedSubject?.id || examSubjectId || "",
+        subjectName: linkedSubject?.name || examSubject || "",
+        courseCode: linkedSubject?.courseCode || "",
+        questionCount: form.questionCount ?? pendingQuestions.length,
+        totalMarks,
+        publishedAt: new Date().toISOString(),
+      };
+
+      if (formUrl) {
+        sessionStorage.setItem("publishedForm", JSON.stringify(publishedExam));
+        sessionStorage.removeItem("pendingPublish");
+        const nextList = [
+          publishedExam,
+          ...exams.filter((item) => item?.formUrl && item.formUrl !== formUrl),
+        ];
+        setExams(nextList);
+        savePublishedExams(nextList);
+        setPublishedResult(publishedExam);
+        window.history.replaceState({}, "", "/published-exams");
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setPublishing(false);
+    }
+  }
 
   return (
     <div className="app-layout">
@@ -61,7 +159,9 @@ function PublishedExams() {
 
       <main className="main-content">
         <div className="topbar">
-          <div className="topbar-title">Published Exams</div>
+          <div className="topbar-title">
+            {showStep4 ? "Publish & Published Exams" : "Published Exams"}
+          </div>
 
           <div className="user-area">
             <strong>Teacher</strong>
@@ -70,7 +170,116 @@ function PublishedExams() {
         </div>
 
         <div className="content dashboard-home">
-          <section className="page-heading">
+          {showStep4 && (
+            <>
+              <WorkflowStepper
+                currentStep={4}
+                published={Boolean(publishedResult)}
+              />
+
+              <section className="publish-summary-card">
+                <div className="section-heading">
+                  <div>
+                    <p className="eyebrow">Step 4 of 4</p>
+                    <h2>
+                      {publishedResult
+                        ? "Published to Google Forms"
+                        : "Ready to Publish to Google Forms"}
+                    </h2>
+                  </div>
+                  {publishedResult && (
+                    <span className="published-status">Live Quiz</span>
+                  )}
+                </div>
+
+                <div className="publish-summary-grid">
+                  <div className="publish-summary-item">
+                    <span>Exam Title</span>
+                    <strong>{examTitle}</strong>
+                  </div>
+                  <div className="publish-summary-item">
+                    <span>Subject</span>
+                    <strong>{examSubject || "Not specified"}</strong>
+                  </div>
+                  <div className="publish-summary-item">
+                    <span>Total Questions</span>
+                    <strong>{pendingQuestions.length}</strong>
+                  </div>
+                  <div className="publish-summary-item">
+                    <span>Marks per Question</span>
+                    <strong>
+                      {marksPerQuestion} {marksPerQuestion === 1 ? "mark" : "marks"}
+                    </strong>
+                  </div>
+                  <div className="publish-summary-item">
+                    <span>Total Marks</span>
+                    <strong>{totalMarks}</strong>
+                  </div>
+                </div>
+
+                {error && (
+                  <div className="error-box" role="alert">
+                    {error}
+                  </div>
+                )}
+
+                {publishedResult && (
+                  <div className="published-banner">
+                    <strong>Google Form quiz created: {publishedResult.title}</strong>
+                    <div className="published-banner-links">
+                      {publishedResult.formUrl && (
+                        <a
+                          href={publishedResult.formUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="primary-button"
+                        >
+                          Open Student Form
+                        </a>
+                      )}
+                      {publishedResult.editUrl && (
+                        <a
+                          href={publishedResult.editUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="secondary-button"
+                        >
+                          Open Form Editor
+                        </a>
+                      )}
+                    </div>
+                    <p className="publish-notice-line">
+                      Note: Google Forms API does not expose &apos;Limit to 1 response&apos;. Open Form Editor → Settings → Responses → enable &apos;Limit to 1 response&apos; before sharing.
+                    </p>
+                  </div>
+                )}
+
+                {!publishedResult && (
+                  <div className="workflow-actions">
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => navigate("/review-questions")}
+                    >
+                      Back to Review
+                    </button>
+                    <button
+                      type="button"
+                      className="primary-button"
+                      onClick={handlePublish}
+                      disabled={publishing || !pendingQuestions.length}
+                    >
+                      {publishing
+                        ? "Publishing to Google Forms..."
+                        : "Publish to Google Forms"}
+                    </button>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+
+          <section className="page-heading" style={showStep4 ? { marginTop: "32px" } : undefined}>
             <p className="dashboard-eyebrow">Exam Management</p>
             <h1>Published exams</h1>
             <p>

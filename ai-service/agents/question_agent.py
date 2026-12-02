@@ -82,9 +82,9 @@ class QuestionAgent:
         return result
 
     @staticmethod
-    def _normalise(question):
+    def _normalise(question, expected_marks=1):
         q = dict(question)
-        q["marks"] = 1
+        q["marks"] = 2 if int(expected_marks) == 2 else 1
         q["type"] = str(q.get("type", "")).upper().replace("-", "_").replace(" ", "_")
         q["question"] = str(q.get("question", "")).strip()
 
@@ -198,8 +198,14 @@ class QuestionAgent:
         bloom_distribution=None,
         concept_graph=None,
         statement_mcq_count=0,
-        retry_reason=""
+        retry_reason="",
+        marks_per_question=1,
+        special_instructions="",
     ):
+        marks_per_question = int(marks_per_question)
+        if marks_per_question not in (1, 2):
+            raise ValueError("marks_per_question must be 1 or 2.")
+
         type_counts = {
             "MCQ": int(mcq_count),
             "TRUE_FALSE": int(true_false_count),
@@ -222,6 +228,8 @@ class QuestionAgent:
             raise ValueError("Bloom counts cannot be negative.")
         if difficulty not in ("Low", "Medium", "High"):
             raise ValueError("Invalid difficulty.")
+        if marks_per_question == 2 and difficulty == "Low":
+            raise ValueError("2-mark questions require Medium or High difficulty.")
 
         chunks = self._split(text)
 
@@ -297,10 +305,10 @@ class QuestionAgent:
             "required": ["questions"]
         }
 
-        instructions = """
+        instructions = f"""
 You are Agent 2. Generate clean, standalone university examination questions
 grounded ONLY in the facts present in the supplied study-material batch.
-Do not use outside knowledge.
+Do not use outside knowledge or fabricate information.
 
 CRITICAL PHRASING RULE:
 - Write every question as a self-contained exam question.
@@ -313,15 +321,18 @@ CRITICAL PHRASING RULE:
 
 Follow the exact requested question-type counts and Bloom counts:
 the total number of returned questions MUST equal the exact sum of EXACT TYPE COUNTS.
-Every question is worth exactly 1 mark (marks: 1).
+Every question is worth exactly {marks_per_question} mark{"s" if marks_per_question != 1 else ""} (marks: {marks_per_question}).
 - MCQ: exactly four distinct options, and correctAnswer MUST match one option verbatim.
 - TRUE_FALSE: one statement, options ["True", "False"], correctAnswer "True" or "False".
 - STATEMENT_MCQ: question MUST contain both "Statement I: ..." and "Statement II: ...", options MUST be ["Both statements are true.", "Both statements are false.", "Statement I is true, but Statement II is false.", "Statement I is false, but Statement II is true."], and correctAnswer MUST be one of those four exact strings.
-- FILL_BLANK: meaningful blank plus non-empty correctAnswer and non-empty acceptedAnswers.
-- SHORT_ANSWER: focused answerable question plus non-empty correctAnswer and non-empty acceptedAnswers.
+- FILL_BLANK: every FILL_BLANK question MUST contain exactly ONE blank written as ________ (8 underscores), MUST NOT include the answer word anywhere in the question text, and MUST test a single clear term or short phrase (1 blank only), plus non-empty correctAnswer and non-empty acceptedAnswers.
+- SHORT_ANSWER: objective question answerable in 1 concise phrase (1-5 words) plus non-empty correctAnswer and non-empty acceptedAnswers.
 Always provide non-empty concept and explanation strings.
+If TEACHER SPECIAL INSTRUCTIONS are provided, follow them strictly while staying grounded in the source material.
 Avoid duplicates. Return JSON only.
 """
+
+        clean_special = str(special_instructions or "").strip()
 
         all_questions = []
         for index, chunk in enumerate(chunks):
@@ -342,8 +353,10 @@ Avoid duplicates. Return JSON only.
                 instructions=instructions,
                 input_text=(
                     f"DIFFICULTY: {difficulty}\n"
+                    f"MARKS PER QUESTION: {marks_per_question}\n"
                     f"EXACT TYPE COUNTS: {requested_types}\n"
                     f"EXACT BLOOM COUNTS: {requested_bloom}\n"
+                    f"TEACHER SPECIAL INSTRUCTIONS: {clean_special}\n"
                     f"TEACHER FEEDBACK: {retry_reason}\n"
                     f"CONCEPT CONTEXT: {concept_graph or {}}\n\n"
                     f"SOURCE BATCH {index + 1}/{len(chunks)}:\n{chunk}"
@@ -374,7 +387,9 @@ Avoid duplicates. Return JSON only.
                 source_pages.add(int(match.group(2)))
 
             for raw_question in generated:
-                question = self._normalise(raw_question)
+                question = self._normalise(
+                    raw_question, expected_marks=marks_per_question
+                )
                 question["source"] = {
                     "files": sorted(source_files),
                     "pages": sorted(source_pages)
@@ -410,6 +425,6 @@ Avoid duplicates. Return JSON only.
 
         for number, q in enumerate(all_questions, 1):
             q["number"] = number
-            q["marks"] = 1
+            q["marks"] = marks_per_question
 
         return all_questions

@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { useEffect, useState } from "react";
 import Sidebar from "../components/Sidebar";
+import { loadPublishedExams } from "../utils/subjectsStorage";
 
 const readSession = (key, fallback) => {
   try {
@@ -16,20 +17,8 @@ function Dashboard() {
   const [questionsCount, setQuestionsCount] = useState(0);
 
   useEffect(() => {
-    const savedExams = readSession("publishedExams", []);
-    const latestForm = readSession("publishedForm", null);
+    const exams = loadPublishedExams();
     const savedQuestions = readSession("generatedQuestions", []);
-
-    let exams = Array.isArray(savedExams) ? savedExams : [];
-
-    if (
-      latestForm &&
-      !exams.some(
-        (exam) => exam.formUrl && exam.formUrl === latestForm.formUrl
-      )
-    ) {
-      exams = [latestForm, ...exams];
-    }
 
     setPublishedExams(exams);
     setQuestionsCount(

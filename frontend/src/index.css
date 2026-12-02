@@ -1178,6 +1178,11 @@ a {
   color: var(--amber);
 }
 
+.pill-coral {
+  background: var(--coral-tint);
+  color: var(--coral);
+}
+
 .pill-gold {
   background: var(--gold-tint);
   color: var(--gold-ink);
@@ -1270,7 +1275,7 @@ a {
   gap: 14px;
 }
 
-.published-banner-links a {
+.published-banner-links a:not(.primary-button):not(.secondary-button) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1278,6 +1283,395 @@ a {
   color: var(--cobalt);
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+.publish-summary-card {
+  max-width: 960px;
+  margin: 0 auto 28px;
+  padding: 28px 32px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.publish-summary-card h2 {
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.publish-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 20px;
+}
+
+.publish-summary-item {
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.publish-summary-item span {
+  font-size: 0.86rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.publish-summary-item strong {
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.publish-notice-line {
+  margin: 4px 0 0;
+  font-size: 0.92rem;
+  color: var(--ink-body);
+}
+
+@media (max-width: 960px) {
+  .publish-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ============================================================
+   STEP 1 WARNINGS, HELPER NOTES & SUBJECTS WORKSPACE
+   ============================================================ */
+
+.subject-confirm-box {
+  padding: 16px 18px;
+  border-radius: 10px;
+  border: 1px solid #f1dca1;
+  background: var(--amber-tint);
+}
+
+.subject-confirm-warning {
+  margin: 8px 0 0;
+  color: var(--amber);
+  font-size: 0.92rem;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.upload-limit-warning {
+  color: var(--coral) !important;
+  font-weight: 600;
+}
+
+.upload-ocr-warning {
+  color: var(--coral) !important;
+  font-size: 0.9rem !important;
+  font-weight: 500;
+  max-width: 560px;
+}
+
+.special-instructions-block {
+  margin-top: 20px;
+}
+
+.question-type-field {
+  justify-content: flex-start;
+}
+
+.field-helper-note {
+  color: var(--ink-muted);
+  font-size: 0.86rem;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.subjects-workspace-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr;
+  gap: 20px;
+  align-items: start;
+}
+
+.subject-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.subject-item-card {
+  width: 100%;
+  text-align: left;
+  padding: 16px 18px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.subject-item-card:hover {
+  border-color: var(--cobalt);
+}
+
+.subject-item-card.selected {
+  border-color: var(--cobalt);
+  background: var(--cobalt-tint);
+}
+
+.subject-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.subject-item-top strong {
+  font-family: var(--font-display);
+  font-size: 1.02rem;
+  color: var(--ink);
+}
+
+.subject-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: var(--ink-body);
+  font-size: 0.92rem;
+}
+
+.subject-item-footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--ink-muted);
+  font-size: 0.88rem;
+}
+
+.enrollment-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.enrollment-header h3 {
+  font-size: 1.12rem;
+  margin-bottom: 4px;
+}
+
+.enrollment-header p {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 0.94rem;
+}
+
+.enrollment-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.enrollment-form {
+  margin-bottom: 16px;
+}
+
+.student-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.student-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.student-row-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+
+.student-row-info strong {
+  font-size: 0.95rem;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.student-row-actions {
+  display: flex;
+  gap: 8px;
+}
+
+@media (max-width: 960px) {
+  .subjects-workspace-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ============================================================
+   BULK STUDENT IMPORT, ROSTER TABLE & MASTER GRADEBOOK
+   ============================================================ */
+
+.bulk-import-card {
+  padding: 18px 20px;
+  margin-bottom: 20px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.bulk-import-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.bulk-import-header h3 {
+  font-size: 1.02rem;
+  margin-bottom: 4px;
+}
+
+.bulk-import-header p {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 0.92rem;
+}
+
+.bulk-import-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.bulk-import-form input[type="file"] {
+  flex: 1 1 220px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 0.92rem;
+}
+
+.amber-notice-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid #f1dca1;
+  border-radius: 10px;
+  background: var(--amber-tint);
+  color: var(--amber);
+  font-size: 0.94rem;
+  line-height: 1.5;
+}
+
+.single-student-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 1.6fr auto;
+  gap: 10px;
+}
+
+.roster-table-wrap,
+.gradebook-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin-top: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.roster-table,
+.gradebook-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  font-size: 0.94rem;
+}
+
+.roster-table thead th,
+.gradebook-table thead th {
+  background: var(--navy);
+  color: #ffffff;
+  text-align: left;
+  padding: 12px 14px;
+  font-family: var(--font-display);
+  font-size: 0.9rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.gradebook-table thead th small {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
+  color: var(--navy-muted);
+  font-size: 0.78rem;
+}
+
+.roster-table tbody td,
+.gradebook-table tbody td {
+  padding: 11px 14px;
+  border-top: 1px solid var(--border);
+  color: var(--ink-body);
+  vertical-align: middle;
+}
+
+.roster-table tbody tr:nth-child(even),
+.gradebook-table tbody tr:nth-child(even) {
+  background: var(--surface-subtle);
+}
+
+.table-action-btn {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 0.86rem;
+}
+
+.gradebook-controls {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.gradebook-control-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.numeric-cell {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 960px) {
+  .single-student-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* ============================================================

@@ -53,7 +53,7 @@ function loadJson(key, fallback) {
 
 function updateItem(items, index, changes) {
     return items.map((item, i) =>
-        i === index ? { ...item, ...changes, marks: 1 } : item
+        i === index ? { ...item, ...changes, marks: item.marks || 1 } : item
     );
 }
 
@@ -71,8 +71,6 @@ export default function ReviewQuestions() {
     const [loading, setLoading] = useState(false);
     const [retryingQuestion, setRetryingQuestion] = useState(null);
     const [retryingPaper, setRetryingPaper] = useState(false);
-    const [publishing, setPublishing] = useState(false);
-    const [publishedResult, setPublishedResult] = useState(null);
     const [feedback, setFeedback] = useState({});
     const [paperFeedback, setPaperFeedback] = useState("");
     const [error, setError] = useState("");
@@ -83,8 +81,8 @@ export default function ReviewQuestions() {
     const hasTriggeredGenerateRef = useRef(false);
 
     const totalMarks = useMemo(
-        () => questions.reduce((sum, q) => sum + Number(q.marks || 1), 0),
-        [questions]
+        () => questions.reduce((sum, q) => sum + Number(q.marks || settings.marks_per_question || 1), 0),
+        [questions, settings.marks_per_question]
     );
 
     useEffect(() => {
@@ -126,7 +124,6 @@ export default function ReviewQuestions() {
     async function generatePaper() {
         setLoading(true);
         setError("");
-        setPublishedResult(null);
         try {
             const bloomDistribution = {
                 Remember: Number(settings.remember_count || 0),
@@ -147,6 +144,8 @@ export default function ReviewQuestions() {
                 fill_blank_count: Number(settings.fill_blank_count || 0),
                 short_answer_count: Number(settings.short_answer_count || 0),
                 difficulty: settings.difficulty || "Medium",
+                marks_per_question: Number(settings.marks_per_question || 1),
+                special_instructions: settings.special_instructions || "",
                 bloom_distribution: bloomDistribution
             });
 
@@ -224,7 +223,6 @@ export default function ReviewQuestions() {
     async function retryWholePaper() {
         setError("");
         setNotice("");
-        setPublishedResult(null);
         setRetryingPaper(true);
         try {
             const data = await api("/api/retry-paper", {
@@ -241,69 +239,15 @@ export default function ReviewQuestions() {
         }
     }
 
-    async function publish() {
+    function continueToPublish() {
         setError("");
-        setNotice("");
-
         if (!questions.length) {
             setError("There are no questions to publish.");
             return;
         }
-
-        setPublishing(true);
-        try {
-            const examTitle = sessionStorage.getItem("examTitle") || "Examination";
-            const data = await api("/api/deploy-google-form", {
-                title: examTitle,
-                description: sessionStorage.getItem("examSubject") || "",
-                questions: questions.map(q => ({
-                    question: q.question,
-                    type: q.type,
-                    options: q.options || [],
-                    correctAnswer: q.correctAnswer || "",
-                    acceptedAnswers: q.acceptedAnswers || [],
-                    marks: 1,
-                    bloomLevel: q.bloomLevel,
-                    difficulty: q.difficulty,
-                    concept: q.concept || "",
-                    explanation: q.explanation || ""
-                }))
-            });
-
-            const form = data.form || {};
-            const formUrl = form.formUrl || form.responderUri || "";
-            const publishedExam = {
-                ...form,
-                formUrl,
-                editUrl: form.editUrl || "",
-                title: form.title || examTitle,
-                formTitle: form.title || examTitle,
-                questionCount: form.questionCount ?? questions.length,
-                publishedAt: new Date().toISOString()
-            };
-
-            if (formUrl) {
-                sessionStorage.setItem("publishedForm", JSON.stringify(publishedExam));
-                const existing = loadJson("publishedExams", []);
-                const list = Array.isArray(existing) ? existing : [];
-                const deduped = [
-                    publishedExam,
-                    ...list.filter(item => item?.formUrl && item.formUrl !== formUrl)
-                ];
-                sessionStorage.setItem("publishedExams", JSON.stringify(deduped));
-                setPublishedResult(publishedExam);
-            }
-
-            setNotice(
-                formUrl
-                    ? `Google Form created: ${formUrl}`
-                    : "Google Form created successfully."
-            );
-        } catch (err) {
-            setError(err.message);
-        } finally {
-            setPublishing(false);
-        }
+        sessionStorage.setItem("generatedQuestions", JSON.stringify(questions));
+        sessionStorage.setItem("pendingPublish", "true");
+        navigate("/published-exams?stage=publish");
     }
 
     return (
@@ -312,7 +256,7 @@ export default function ReviewQuestions() {
 
             <main className="main-content">
                 <div className="topbar">
-                    <div className="topbar-title">Review &amp; Publish</div>
+                    <div className="topbar-title">Review &amp; Retry</div>
 
                     <div className="user-area">
                         <strong>Teacher</strong>
@@ -321,10 +265,7 @@ export default function ReviewQuestions() {
                 </div>
 
                 <div className="content">
-                    <WorkflowStepper
-                        currentStep={publishedResult ? 4 : 3}
-                        published={Boolean(publishedResult)}
-                    />
+                    <WorkflowStepper currentStep={3} />
 
                     {loading ? (
                         <div className="workflow-page review-page">
@@ -359,10 +300,10 @@ export default function ReviewQuestions() {
                         <div className="workflow-page review-page">
                             <header className="workflow-header">
                                 <div>
-                                    <p className="eyebrow">Step 3 &amp; 4</p>
-                                    <h1>Review &amp; Publish Paper</h1>
+                                    <p className="eyebrow">Step 3 of 4 — Review &amp; Retry</p>
+                                    <h1>Review Generated Paper</h1>
                                     <p className="workflow-step">
-                                        Inspect, edit, or regenerate questions before deploying your quiz to Google Forms.
+                                        Inspect, edit, or regenerate questions before continuing to Step 4 to publish.
                                     </p>
                                 </div>
                             </header>
@@ -382,136 +323,141 @@ export default function ReviewQuestions() {
                                     </span>
                                 </div>
 
-                                {questions.map((question, index) => (
-                                    <article className="question-card" key={question.question_id || index}>
-                                        <div className="question-card-top">
-                                            <h2>Question {index + 1}</h2>
-                                            <div className="badge-group">
-                                                <span className={getTypePillClass(question.type)}>
-                                                    {formatTypeLabel(question.type)}
-                                                </span>
-                                                <span className="pill pill-indigo">
-                                                    {question.bloomLevel}
-                                                </span>
-                                                <span className="pill pill-gold">1 mark</span>
+                                {questions.map((question, index) => {
+                                    const qMarks = Number(question.marks || settings.marks_per_question || 1);
+                                    return (
+                                        <article className="question-card" key={question.question_id || index}>
+                                            <div className="question-card-top">
+                                                <h2>Question {index + 1}</h2>
+                                                <div className="badge-group">
+                                                    <span className={getTypePillClass(question.type)}>
+                                                        {formatTypeLabel(question.type)}
+                                                    </span>
+                                                    <span className="pill pill-indigo">
+                                                        {question.bloomLevel}
+                                                    </span>
+                                                    <span className="pill pill-gold">
+                                                        {qMarks} {qMarks === 1 ? "mark" : "marks"}
+                                                    </span>
+                                                </div>
                                             </div>
-                                        </div>
 
-                                        <label>
-                                            Question text
-                                            <textarea
-                                                rows={3}
-                                                value={question.question}
-                                                onChange={e => changeQuestion(index, "question", e.target.value)}
-                                            />
-                                        </label>
-
-                                        {["MCQ", "TRUE_FALSE", "STATEMENT_MCQ"].includes(question.type) && (
                                             <label>
-                                                Options (one per line)
+                                                Question text
                                                 <textarea
-                                                    rows={4}
-                                                    value={(question.options || []).join("\n")}
-                                                    onChange={e => changeQuestion(
-                                                        index,
-                                                        "options",
-                                                        e.target.value.split("\n").map(x => x.trim()).filter(Boolean)
-                                                    )}
-                                                />
-                                            </label>
-                                        )}
-
-                                        <div className="form-grid">
-                                            <label>
-                                                Correct answer
-                                                <input
-                                                    value={question.correctAnswer || ""}
-                                                    onChange={e => changeQuestion(index, "correctAnswer", e.target.value)}
-                                                />
-                                            </label>
-                                            <label>
-                                                Bloom level
-                                                <select
-                                                    value={question.bloomLevel}
-                                                    onChange={e => changeQuestion(index, "bloomLevel", e.target.value)}
-                                                >
-                                                    {BLOOM_FIELDS.map(level => <option key={level}>{level}</option>)}
-                                                </select>
-                                            </label>
-                                        </div>
-
-                                        {["FILL_BLANK", "SHORT_ANSWER"].includes(question.type) && (
-                                            <label>
-                                                Accepted answers (comma-separated)
-                                                <input
-                                                    value={(question.acceptedAnswers || []).join(", ")}
-                                                    onChange={e => changeQuestion(
-                                                        index,
-                                                        "acceptedAnswers",
-                                                        e.target.value.split(",").map(x => x.trim()).filter(Boolean)
-                                                    )}
-                                                />
-                                            </label>
-                                        )}
-
-                                        <div className="question-meta-row">
-                                            <div>
-                                                <strong>Concept:</strong> {question.concept || "Not specified"}
-                                            </div>
-                                            <div>
-                                                <strong>Source:</strong>{" "}
-                                                {question.source
-                                                    ? `${(question.source.files || []).join(", ")} · pp. ${(question.source.pages || []).join(", ")}`
-                                                    : "Source metadata unavailable"}
-                                            </div>
-                                        </div>
-
-                                        <div className="retry-box">
-                                            <label>
-                                                Teacher feedback for single-question retry
-                                                <textarea
-                                                    rows={2}
-                                                    value={feedback[question.question_id] || ""}
-                                                    onChange={e => setFeedback(current => ({
-                                                        ...current,
-                                                        [question.question_id]: e.target.value
-                                                    }))}
-                                                    placeholder="Explain what is incorrect or should be improved..."
+                                                    rows={3}
+                                                    value={question.question}
+                                                    onChange={e => changeQuestion(index, "question", e.target.value)}
                                                 />
                                             </label>
 
-                                            <button
-                                                type="button"
-                                                className="secondary-button"
-                                                disabled={
-                                                    retryingQuestion === question.question_id ||
-                                                    (retryCounts[question.question_id] || 0) >= 2 ||
-                                                    individualRetryTotal >= 10
-                                                }
-                                                onClick={() => retryOne(question)}
-                                            >
-                                                {retryingQuestion === question.question_id
-                                                    ? "Retrying..."
-                                                    : "Retry this question"}
-                                            </button>
-
-                                            {(
-                                                (retryCounts[question.question_id] || 0) > 0 ||
-                                                individualRetryTotal >= 10
-                                            ) && (
-                                                <p className="retry-warning">
-                                                    Limit: 2 retries per question; 10 individual retries per paper.
-                                                    {(retryCounts[question.question_id] || 0) >= 2
-                                                        ? " This question has no retries remaining."
-                                                        : ` ${2 - (retryCounts[question.question_id] || 0)} question retries remaining.`}
-                                                    {individualRetryTotal >= 10
-                                                        ? " The paper has no individual retries remaining."
-                                                        : ""}
-                                                </p>
+                                            {["MCQ", "TRUE_FALSE", "STATEMENT_MCQ"].includes(question.type) && (
+                                                <label>
+                                                    Options (one per line)
+                                                    <textarea
+                                                        rows={4}
+                                                        value={(question.options || []).join("\n")}
+                                                        onChange={e => changeQuestion(
+                                                            index,
+                                                            "options",
+                                                            e.target.value.split("\n").map(x => x.trim()).filter(Boolean)
+                                                        )}
+                                                    />
+                                                </label>
                                             )}
-                                        </div>
-                                    </article>
-                                ))}
+
+                                            <div className="form-grid">
+                                                <label>
+                                                    Correct answer
+                                                    <input
+                                                        value={question.correctAnswer || ""}
+                                                        onChange={e => changeQuestion(index, "correctAnswer", e.target.value)}
+                                                    />
+                                                </label>
+                                                <label>
+                                                    Bloom level
+                                                    <select
+                                                        value={question.bloomLevel}
+                                                        onChange={e => changeQuestion(index, "bloomLevel", e.target.value)}
+                                                    >
+                                                        {BLOOM_FIELDS.map(level => <option key={level}>{level}</option>)}
+                                                    </select>
+                                                </label>
+                                            </div>
+
+                                            {["FILL_BLANK", "SHORT_ANSWER"].includes(question.type) && (
+                                                <label>
+                                                    Accepted answers (comma-separated)
+                                                    <input
+                                                        value={(question.acceptedAnswers || []).join(", ")}
+                                                        onChange={e => changeQuestion(
+                                                            index,
+                                                            "acceptedAnswers",
+                                                            e.target.value.split(",").map(x => x.trim()).filter(Boolean)
+                                                        )}
+                                                    />
+                                                </label>
+                                            )}
+
+                                            <div className="question-meta-row">
+                                                <div>
+                                                    <strong>Concept:</strong> {question.concept || "Not specified"}
+                                                </div>
+                                                <div>
+                                                    <strong>Source:</strong>{" "}
+                                                    {question.source
+                                                        ? `${(question.source.files || []).join(", ")} · pp. ${(question.source.pages || []).join(", ")}`
+                                                        : "Source metadata unavailable"}
+                                                </div>
+                                            </div>
+
+                                            <div className="retry-box">
+                                                <label>
+                                                    Teacher feedback for single-question retry
+                                                    <textarea
+                                                        rows={2}
+                                                        value={feedback[question.question_id] || ""}
+                                                        onChange={e => setFeedback(current => ({
+                                                            ...current,
+                                                            [question.question_id]: e.target.value
+                                                        }))}
+                                                        placeholder="Explain what is incorrect or should be improved..."
+                                                    />
+                                                </label>
+
+                                                <button
+                                                    type="button"
+                                                    className="secondary-button"
+                                                    disabled={
+                                                        retryingQuestion === question.question_id ||
+                                                        (retryCounts[question.question_id] || 0) >= 2 ||
+                                                        individualRetryTotal >= 10
+                                                    }
+                                                    onClick={() => retryOne(question)}
+                                                >
+                                                    {retryingQuestion === question.question_id
+                                                        ? "Retrying..."
+                                                        : "Retry this question"}
+                                                </button>
+
+                                                {(
+                                                    (retryCounts[question.question_id] || 0) > 0 ||
+                                                    individualRetryTotal >= 10
+                                                ) && (
+                                                    <p className="retry-warning">
+                                                        Limit: 2 retries per question; 10 individual retries per paper.
+                                                        {(retryCounts[question.question_id] || 0) >= 2
+                                                            ? " This question has no retries remaining."
+                                                            : ` ${2 - (retryCounts[question.question_id] || 0)} question retries remaining.`}
+                                                        {individualRetryTotal >= 10
+                                                            ? " The paper has no individual retries remaining."
+                                                            : ""}
+                                                    </p>
+                                                )}
+                                            </div>
+                                        </article>
+                                    );
+                                })}
 
                                 <div className="paper-retry-card">
                                     <h2>Retry the entire paper</h2>
@@ -540,35 +486,9 @@ export default function ReviewQuestions() {
                                 </div>
 
                                 {error && <div className="error-box" role="alert">{error}</div>}
-                                {notice && !publishedResult && <div className="notice-box">{notice}</div>}
+                                {notice && <div className="notice-box">{notice}</div>}
 
-                                {publishedResult && (
-                                    <div className="published-banner">
-                                        <strong>Google Form quiz published and saved</strong>
-                                        <div className="published-banner-links">
-                                            {publishedResult.formUrl && (
-                                                <a
-                                                    href={publishedResult.formUrl}
-                                                    target="_blank"
-                                                    rel="noreferrer"
-                                                >
-                                                    Open Student Form
-                                                </a>
-                                            )}
-                                            {publishedResult.editUrl && (
-                                                <a
-                                                    href={publishedResult.editUrl}
-                                                    target="_blank"
-                                                    rel="noreferrer"
-                                                >
-                                                    Open Form Editor
-                                                </a>
-                                            )}
-                                        </div>
-                                    </div>
-                                )}
-
-                                <div className="publish-action-bar">
+                                <div className="workflow-actions">
                                     <button
                                         type="button"
                                         className="secondary-button"
@@ -579,10 +499,10 @@ export default function ReviewQuestions() {
                                     <button
                                         type="button"
                                         className="primary-button"
-                                        onClick={publish}
-                                        disabled={publishing || !questions.length}
+                                        onClick={continueToPublish}
+                                        disabled={!questions.length}
                                     >
-                                        {publishing ? "Publishing to Google Forms..." : "Publish to Google Forms"}
+                                        Continue to Publish (Step 4)
                                     </button>
                                 </div>
                             </div>

@@ -17,7 +17,8 @@ load_dotenv()
 class GoogleFormsService:
 
     SCOPES = [
-        "https://www.googleapis.com/auth/forms.body"
+        "https://www.googleapis.com/auth/forms.body",
+        "https://www.googleapis.com/auth/forms.responses.readonly",
     ]
 
     BASE_URL = (
@@ -72,9 +73,9 @@ class GoogleFormsService:
                 and not set(self.SCOPES).issubset(set(credentials.scopes))
             ):
                 raise RuntimeError(
-                    "Google OAuth token in ai-service/token.json is missing the required "
-                    "Google Forms scope (https://www.googleapis.com/auth/forms.body). "
-                    "Re-authorize Google Forms permissions to update ai-service/token.json."
+                    "Google OAuth token in ai-service/token.json is missing required "
+                    "Google Forms scopes (forms.body and forms.responses.readonly). "
+                    "Delete ai-service/token.json and re-authorize once."
                 )
 
         if (
@@ -309,13 +310,15 @@ class GoogleFormsService:
         self,
         title
     ):
-
+        clean_title = " ".join(str(title or "").splitlines()).strip() or "Examination"
         payload = {
 
             "info": {
 
                 "title":
-                    title
+                    clean_title,
+                "documentTitle":
+                    clean_title
 
             }
 
@@ -348,8 +351,11 @@ class GoogleFormsService:
             question.get("type", "")
         ).upper()
 
-        # Every question carries exactly one mark.
-        marks = 1
+        raw_marks = question.get("marks", 1)
+        try:
+            marks = 2 if int(raw_marks) == 2 else 1
+        except (TypeError, ValueError):
+            marks = 1
 
         accepted_answers = question.get(
             "acceptedAnswers",
@@ -594,39 +600,40 @@ class GoogleFormsService:
         form_id,
         title,
         description,
-        questions
+        questions,
+        email_collection_type="VERIFIED",
     ):
 
         requests_list = []
 
 
         # --------------------------------------------------------
-        # DESCRIPTION
+        # TITLE & DESCRIPTION
         # --------------------------------------------------------
+
+        clean_title = " ".join(str(title or "").splitlines()).strip() or "Examination"
+        info_payload = {"title": clean_title}
+        update_fields = ["title"]
 
         if description:
+            info_payload["description"] = description
+            update_fields.append("description")
 
-            requests_list.append({
+        requests_list.append({
 
-                "updateFormInfo": {
+            "updateFormInfo": {
 
-                    "info": {
+                "info": info_payload,
 
-                        "description":
-                            description
+                "updateMask": ",".join(update_fields)
 
-                    },
+            }
 
-                    "updateMask":
-                        "description"
-
-                }
-
-            })
+        })
 
 
         # --------------------------------------------------------
-        # CONVERT TO QUIZ
+        # CONVERT TO QUIZ + COLLECT STUDENT EMAILS
         # --------------------------------------------------------
 
         requests_list.append({
@@ -640,12 +647,14 @@ class GoogleFormsService:
                         "isQuiz":
                             True
 
-                    }
+                    },
+
+                    "emailCollectionType": email_collection_type,
 
                 },
 
                 "updateMask":
-                    "quizSettings.isQuiz"
+                    "quizSettings.isQuiz,emailCollectionType"
 
             }
 
@@ -816,14 +825,11 @@ class GoogleFormsService:
                 )
 
 
-            if question.get(
-                "marks",
-                1
-            ) != 1:
+            raw_marks = question.get("marks", 1)
+            if raw_marks not in (1, 2):
 
                 raise ValueError(
-                    f"Question {index} does not "
-                    "have exactly 1 mark."
+                    f"Question {index} marks must be 1 or 2."
                 )
 
 
@@ -851,22 +857,33 @@ class GoogleFormsService:
 
 
         # --------------------------------------------------------
-        # ADD QUIZ SETTINGS + QUESTIONS
+        # ADD QUIZ SETTINGS + QUESTIONS (WITH EMAIL COLLECTION)
         # --------------------------------------------------------
 
-        updated_form = (
-            self._update_form(
-
-                form_id=form_id,
-
-                title=title,
-
-                description=description,
-
-                questions=questions
-
+        try:
+            updated_form = (
+                self._update_form(
+                    form_id=form_id,
+                    title=title,
+                    description=description,
+                    questions=questions,
+                    email_collection_type="VERIFIED",
+                )
             )
-        )
+        except RuntimeError as exc:
+            msg = str(exc)
+            if "VERIFIED" in msg or "emailCollectionType" in msg:
+                updated_form = (
+                    self._update_form(
+                        form_id=form_id,
+                        title=title,
+                        description=description,
+                        questions=questions,
+                        email_collection_type="RESPONDER_INPUT",
+                    )
+                )
+            else:
+                raise
 
 
         # --------------------------------------------------------
@@ -921,3 +938,54 @@ class GoogleFormsService:
                 True
 
         }
+
+    # ============================================================
+    # FETCH FORM RESPONSES
+    # ============================================================
+
+    def get_form_responses(self, form_id: str) -> list[dict]:
+        """
+        Fetch all responses for a Google Form with pagination.
+        Normalizes respondentEmail, totalScore, submittedAt, and answers.
+        """
+        if not form_id:
+            return []
+
+        responses = []
+        page_token = None
+
+        while True:
+            url = f"{self.BASE_URL}/forms/{form_id}/responses"
+            if page_token:
+                url = f"{url}?pageToken={page_token}"
+
+            try:
+                data = self._request("GET", url)
+            except RuntimeError as exc:
+                msg = str(exc)
+                if "403" in msg or "401" in msg or "insufficient" in msg.lower():
+                    raise RuntimeError(
+                        "Google Forms responses permission denied. Ensure "
+                        "'https://www.googleapis.com/auth/forms.responses.readonly' is "
+                        "authorized: delete ai-service/token.json and re-authorize once."
+                    ) from exc
+                raise
+
+            for item in data.get("responses", []):
+                responses.append({
+                    "responseId": item.get("responseId", ""),
+                    "email": str(item.get("respondentEmail") or "").strip().lower(),
+                    "totalScore": item.get("totalScore"),
+                    "submittedAt": (
+                        item.get("lastSubmittedTime")
+                        or item.get("createTime")
+                        or ""
+                    ),
+                    "answers": item.get("answers") or {},
+                })
+
+            page_token = data.get("nextPageToken")
+            if not page_token:
+                break
+
+        return responses

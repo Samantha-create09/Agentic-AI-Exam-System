@@ -1,0 +1,340 @@
+import os
+import re
+from datetime import datetime, timezone
+
+import openpyxl
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+
+from services.google_forms_service import GoogleFormsService
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GRADEBOOKS_DIR = os.path.join(BASE_DIR, "data", "gradebooks")
+
+
+def safe_subject_key(subject: dict) -> str:
+    raw = (
+        f"{subject.get('courseCode', '')}_{subject.get('name', '')}"
+        .strip("_ ")
+        or str(subject.get("id") or "subject")
+    )
+    slug = re.sub(r"[^a-z0-9_-]+", "_", raw.lower()).strip("_")
+    return slug or "subject"
+
+
+def get_gradebook_path(subject_key: str) -> str:
+    clean = re.sub(r"[^a-zA-Z0-9_-]+", "", str(subject_key or ""))
+    if not clean:
+        raise ValueError("Invalid subject key.")
+    os.makedirs(GRADEBOOKS_DIR, exist_ok=True)
+    return os.path.join(GRADEBOOKS_DIR, f"{clean}_gradebook.xlsx")
+
+
+def _extract_form_id(exam: dict) -> str:
+    if exam.get("formId"):
+        return str(exam["formId"]).strip()
+    edit_url = str(exam.get("editUrl") or "")
+    match = re.search(r"/forms/d/([a-zA-Z0-9_-]+)", edit_url)
+    return match.group(1) if match else ""
+
+
+def _pick_latest_submissions(responses: list[dict]) -> dict[str, dict]:
+    by_email: dict[str, dict] = {}
+    for resp in responses:
+        email = str(resp.get("email") or "").strip().lower()
+        if not email:
+            continue
+        prev = by_email.get(email)
+        if prev is None or str(resp.get("submittedAt") or "") >= str(
+            prev.get("submittedAt") or ""
+        ):
+            by_email[email] = resp
+    return by_email
+
+
+def _auto_fit_columns(ws):
+    for col in ws.columns:
+        max_len = 0
+        col_letter = get_column_letter(col[0].column)
+        for cell in col:
+            val = str(cell.value or "")
+            if val.startswith("="):
+                val = "100.00"
+            max_len = max(max_len, len(val))
+        ws.column_dimensions[col_letter].width = min(max(max_len + 4, 12), 42)
+
+
+def sync_subject_gradebook(
+    subject: dict,
+    students: list[dict],
+    exams: list[dict],
+    forms_service: GoogleFormsService | None = None,
+) -> dict:
+    """
+    Fetch Google Forms responses for all exams in a subject, build the master
+    gradebook matrix, and persist an updated styled .xlsx workbook.
+    """
+    ordered_exams = sorted(
+        exams or [],
+        key=lambda e: str(e.get("publishedAt") or ""),
+    )
+
+    exam_errors = []
+    auth_error = None
+    service = forms_service
+
+    if service is None and ordered_exams:
+        try:
+            service = GoogleFormsService()
+        except Exception as exc:
+            auth_error = str(exc)
+            exam_errors.append({
+                "examTitle": "Google OAuth",
+                "formId": "",
+                "error": auth_error,
+            })
+
+    exam_summaries = []
+    exam_submissions_map: list[dict[str, dict]] = []
+
+    for idx, exam in enumerate(ordered_exams, start=1):
+        form_id = _extract_form_id(exam)
+        title = str(exam.get("title") or exam.get("formTitle") or f"Test {idx}").strip()
+        total_marks = exam.get("totalMarks") or exam.get("questionCount") or 1
+        try:
+            total_marks = max(1, int(total_marks))
+        except (TypeError, ValueError):
+            total_marks = 1
+
+        submissions_by_email: dict[str, dict] = {}
+        if not form_id:
+            exam_errors.append({
+                "examTitle": title,
+                "formId": "",
+                "error": "Missing formId for this exam.",
+            })
+        elif service is not None:
+            try:
+                raw_responses = service.get_form_responses(form_id)
+                submissions_by_email = _pick_latest_submissions(raw_responses)
+            except Exception as exc:
+                exam_errors.append({
+                    "examTitle": title,
+                    "formId": form_id,
+                    "error": str(exc),
+                })
+
+        exam_submissions_map.append(submissions_by_email)
+
+        scores = [
+            float(r["totalScore"])
+            for r in submissions_by_email.values()
+            if r.get("totalScore") is not None
+        ]
+        exam_summaries.append({
+            "testLabel": f"Test {idx}",
+            "title": title,
+            "formId": form_id,
+            "formUrl": exam.get("formUrl", ""),
+            "editUrl": exam.get("editUrl", ""),
+            "totalMarks": total_marks,
+            "submissionsCount": len(submissions_by_email),
+            "average": round(sum(scores) / len(scores), 2) if scores else None,
+            "highest": max(scores) if scores else None,
+            "lowest": min(scores) if scores else None,
+        })
+
+    # Build roster rows (enrolled students first, then any unlisted respondents).
+    enrolled_emails = set()
+    roster_rows = []
+    for st in students or []:
+        email = str(st.get("email") or "").strip().lower()
+        if not email or email in enrolled_emails:
+            continue
+        enrolled_emails.add(email)
+        roster_rows.append({
+            "rollNo": str(st.get("rollNo") or ""),
+            "name": str(st.get("name") or email.split("@", 1)[0]),
+            "email": email,
+            "unlisted": False,
+        })
+
+    for sub_map in exam_submissions_map:
+        for email in sorted(sub_map.keys()):
+            if email not in enrolled_emails:
+                enrolled_emails.add(email)
+                roster_rows.append({
+                    "rollNo": "Unlisted",
+                    "name": "Unlisted Respondent",
+                    "email": email,
+                    "unlisted": True,
+                })
+
+    max_possible_total = sum(e["totalMarks"] for e in exam_summaries)
+    matrix_rows = []
+
+    for entry in roster_rows:
+        scores = []
+        total_score = 0.0
+        submitted_any = False
+
+        for sub_map in exam_submissions_map:
+            resp = sub_map.get(entry["email"])
+            if resp and resp.get("totalScore") is not None:
+                val = float(resp["totalScore"])
+                val = int(val) if val.is_integer() else round(val, 2)
+                scores.append(val)
+                total_score += float(val)
+                submitted_any = True
+            else:
+                scores.append(None)
+
+        total_rounded = (
+            int(total_score)
+            if total_score.is_integer()
+            else round(total_score, 2)
+        )
+        percentage = (
+            round((total_score / max_possible_total) * 100, 1)
+            if max_possible_total > 0 and submitted_any
+            else (0.0 if max_possible_total > 0 else None)
+        )
+
+        matrix_rows.append({
+            **entry,
+            "scores": scores,
+            "total": total_rounded if submitted_any else None,
+            "percentage": percentage if submitted_any else None,
+        })
+
+    # Write styled .xlsx workbook
+    subject_key = safe_subject_key(subject)
+    workbook_path = get_gradebook_path(subject_key)
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Master Gradebook"
+
+    navy_fill = PatternFill(start_color="141842", end_color="141842", fill_type="solid")
+    zebra_fill = PatternFill(start_color="F6F7FB", end_color="F6F7FB", fill_type="solid")
+    gold_fill = PatternFill(start_color="FEF6E0", end_color="FEF6E0", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True)
+    bold_navy = Font(color="141842", bold=True)
+
+    headers = ["Roll No", "Student Name", "Email"]
+    for idx, ex in enumerate(exam_summaries, start=1):
+        headers.append(f"Test {idx} ({ex['title']})")
+    headers.extend(["Total", "Percentage"])
+
+    ws.append(headers)
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.fill = navy_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    ws.freeze_panes = "A2"
+
+    first_test_col = 4
+    last_test_col = 3 + len(exam_summaries)
+    total_col_idx = last_test_col + 1
+    pct_col_idx = last_test_col + 2
+
+    for idx, row_data in enumerate(matrix_rows, start=2):
+        values = [row_data["rollNo"], row_data["name"], row_data["email"]]
+        for score in row_data["scores"]:
+            values.append("Absent" if score is None else score)
+
+        if exam_summaries:
+            first_letter = get_column_letter(first_test_col)
+            last_letter = get_column_letter(last_test_col)
+            total_letter = get_column_letter(total_col_idx)
+            values.append(f"=SUM({first_letter}{idx}:{last_letter}{idx})")
+            values.append(
+                f"=IF({max_possible_total}>0,ROUND({total_letter}{idx}/{max_possible_total}*100,1),0)"
+            )
+        else:
+            values.extend([0, 0])
+
+        ws.append(values)
+        if idx % 2 == 1:
+            for col_idx in range(1, len(headers) + 1):
+                ws.cell(row=idx, column=col_idx).fill = zebra_fill
+
+    last_student_row = max(2, 1 + len(matrix_rows))
+    avg_row_idx = 2 + len(matrix_rows)
+    avg_row = ["", "Class Average", ""]
+
+    if matrix_rows:
+        for col_idx in range(first_test_col, pct_col_idx + 1):
+            col_letter = get_column_letter(col_idx)
+            avg_row.append(
+                f"=IFERROR(ROUND(AVERAGE({col_letter}2:{col_letter}{last_student_row}),2),0)"
+            )
+    else:
+        for _ in range(first_test_col, pct_col_idx + 1):
+            avg_row.append(0)
+
+    ws.append(avg_row)
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=avg_row_idx, column=col_idx)
+        cell.fill = gold_fill
+        cell.font = bold_navy
+
+    _auto_fit_columns(ws)
+
+    # Sheet 2: Test Summary
+    ws2 = wb.create_sheet("Test Summary")
+    summary_headers = [
+        "Test #",
+        "Exam Title",
+        "Form URL",
+        "Total Marks",
+        "Submissions",
+        "Class Average",
+        "Highest",
+        "Lowest",
+    ]
+    ws2.append(summary_headers)
+    for col_idx in range(1, len(summary_headers) + 1):
+        cell = ws2.cell(row=1, column=col_idx)
+        cell.fill = navy_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    ws2.freeze_panes = "A2"
+
+    for ex in exam_summaries:
+        ws2.append([
+            ex["testLabel"],
+            ex["title"],
+            ex["formUrl"],
+            ex["totalMarks"],
+            ex["submissionsCount"],
+            ex["average"] if ex["average"] is not None else "—",
+            ex["highest"] if ex["highest"] is not None else "—",
+            ex["lowest"] if ex["lowest"] is not None else "—",
+        ])
+
+    _auto_fit_columns(ws2)
+    wb.save(workbook_path)
+
+    pct_values = [
+        r["percentage"] for r in matrix_rows if r["percentage"] is not None
+    ]
+    overall_avg = (
+        round(sum(pct_values) / len(pct_values), 1) if pct_values else None
+    )
+
+    return {
+        "success": True,
+        "subjectKey": subject_key,
+        "syncedAt": datetime.now(timezone.utc).isoformat(),
+        "exams": exam_summaries,
+        "rows": matrix_rows,
+        "summary": {
+            "totalStudents": len(roster_rows),
+            "testsConducted": len(exam_summaries),
+            "maxPossibleTotal": max_possible_total,
+            "overallClassAveragePct": overall_avg,
+        },
+        "examErrors": exam_errors,
+    }

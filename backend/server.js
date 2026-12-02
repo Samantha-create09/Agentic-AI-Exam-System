@@ -41,6 +41,18 @@ const upload = multer({
     }
 });
 
+const studentImportUpload = multer({
+    dest: uploadDirectory,
+    limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+    fileFilter: (req, file, cb) => {
+        const name = (file.originalname || "").toLowerCase();
+        if (!name.endsWith(".xlsx") && !name.endsWith(".csv")) {
+            return cb(new Error("Please upload .xlsx or .csv files only."));
+        }
+        cb(null, true);
+    }
+});
+
 const pool = new Pool({
     user: process.env.DB_USER,
     host: process.env.DB_HOST,
@@ -260,10 +272,116 @@ app.get("/api/generation/:generationId", async (req, res) => {
     }
 });
 
+// FEATURE 1: Student Excel template & bulk import proxies.
+app.get("/api/subjects/student-template", async (req, res) => {
+    try {
+        const response = await axios.get(
+            `${AI_URL}/api/subjects/student-template`,
+            { responseType: "stream", timeout: 30000 }
+        );
+        if (response.headers["content-type"]) {
+            res.setHeader("Content-Type", response.headers["content-type"]);
+        }
+        if (response.headers["content-disposition"]) {
+            res.setHeader("Content-Disposition", response.headers["content-disposition"]);
+        }
+        response.data.pipe(res);
+    } catch (error) {
+        sendUpstreamError(res, error, "Could not download student template.");
+    }
+});
+
+app.post(
+    "/api/subjects/import-students",
+    studentImportUpload.single("file"),
+    async (req, res) => {
+        const uploadedFile = req.file;
+        try {
+            if (!uploadedFile) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Please upload an .xlsx or .csv file."
+                });
+            }
+
+            const form = new FormData();
+            form.append("file", fs.createReadStream(uploadedFile.path), {
+                filename: path.basename(uploadedFile.originalname || "students.xlsx"),
+                contentType: uploadedFile.mimetype || "application/octet-stream"
+            });
+
+            const fields = [
+                "subject_name",
+                "course_code",
+                "degree",
+                "academic_year",
+                "expiry_date",
+                "existing_emails",
+                "send_invites"
+            ];
+            for (const field of fields) {
+                if (req.body?.[field] !== undefined) {
+                    form.append(field, String(req.body[field]));
+                }
+            }
+
+            const response = await axios.post(
+                `${AI_URL}/api/subjects/import-students`,
+                form,
+                {
+                    headers: form.getHeaders(),
+                    maxBodyLength: Infinity,
+                    maxContentLength: Infinity,
+                    timeout: 120000
+                }
+            );
+            res.status(response.status).json(response.data);
+        } catch (error) {
+            sendUpstreamError(res, error, "Student import failed.");
+        } finally {
+            if (uploadedFile) {
+                cleanup([uploadedFile]);
+            }
+        }
+    }
+);
+
+// FEATURE 2: Master Gradebook sync & download proxies.
+app.post("/api/results/sync-gradebook", async (req, res) => {
+    try {
+        const response = await axios.post(
+            `${AI_URL}/api/results/sync-gradebook`,
+            req.body,
+            { headers: { "Content-Type": "application/json" }, timeout: 120000 }
+        );
+        res.status(response.status).json(response.data);
+    } catch (error) {
+        sendUpstreamError(res, error, "Could not sync gradebook from Google Forms.");
+    }
+});
+
+app.get("/api/results/download-gradebook/:subjectKey", async (req, res) => {
+    try {
+        const response = await axios.get(
+            `${AI_URL}/api/results/download-gradebook/${encodeURIComponent(req.params.subjectKey)}`,
+            { responseType: "stream", timeout: 30000 }
+        );
+        if (response.headers["content-type"]) {
+            res.setHeader("Content-Type", response.headers["content-type"]);
+        }
+        if (response.headers["content-disposition"]) {
+            res.setHeader("Content-Disposition", response.headers["content-disposition"]);
+        }
+        response.data.pipe(res);
+    } catch (error) {
+        sendUpstreamError(res, error, "Could not download master gradebook.");
+    }
+});
+
 app.use((error, req, res, next) => {
     if (error instanceof multer.MulterError) {
         const message = error.code === "LIMIT_FILE_SIZE"
-            ? "Each PDF must be 25 MB or smaller."
+            ? "Uploaded file exceeds the allowed size limit."
             : error.code === "LIMIT_FILE_COUNT"
                 ? `Maximum ${MAX_FILES} PDF files allowed.`
                 : error.message;
@@ -274,7 +392,10 @@ app.use((error, req, res, next) => {
         });
     }
 
-    if (error.message === "Please upload PDF files only.") {
+    if (
+        error.message === "Please upload PDF files only." ||
+        error.message === "Please upload .xlsx or .csv files only."
+    ) {
         return res.status(400).json({
             success: false,
             message: error.message
