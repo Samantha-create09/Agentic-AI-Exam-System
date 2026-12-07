@@ -2620,8 +2620,10 @@ a {
 
 .gradesheet-kpi-grid .dashboard-stat p,
 .dashboard-stats-four .dashboard-stat p {
-  font-size: 0.82rem;
-  margin-bottom: 2px;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--ink-body);
+  margin-bottom: 3px;
 }
 
 .gradesheet-kpi-grid .dashboard-stat h2,
@@ -2632,8 +2634,8 @@ a {
 
 .gradesheet-kpi-grid .dashboard-stat small,
 .dashboard-stats-four .dashboard-stat small {
-  font-size: 0.78rem;
-  margin-top: 2px;
+  font-size: 0.92rem;
+  margin-top: 3px;
 }
 
 .dashboard-stats.dashboard-stats-four {
@@ -3064,9 +3066,9 @@ a {
 }
 
 .exam-status-block.status-assigned-soft {
-  background: #f8fafc;
-  border-color: #e2e8f0;
-  color: #334155;
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
 }
 
 .exam-status-block.status-done-soft {
@@ -3081,34 +3083,66 @@ a {
   color: #b91c1c;
 }
 
-.btn-schedule-soft {
+.btn-form-open {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 8px;
+  padding: 0.75rem 1.3rem;
   border-radius: 9px;
+  border: 1px solid #3b62e8;
+  background: #3b62e8;
+  color: #ffffff;
+  font-size: 1rem;
   font-weight: 600;
   cursor: pointer;
-  background: #fef2f2;
-  color: #b91c1c;
-  border: 1px solid #fecaca;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-.btn-schedule-soft:hover:not(:disabled) {
-  background: #fee2e2;
-  border-color: #fca5a5;
+.btn-form-open:hover:not(:disabled) {
+  background: #2e52d1;
+  border-color: #2e52d1;
+}
+
+.btn-form-secondary {
+  padding: 0.68rem 1.15rem;
+  font-size: 0.98rem;
+  font-weight: 600;
+}
+
+.btn-schedule-mid-red {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0.75rem 1.3rem;
+  border-radius: 9px;
+  border: 1px solid #e04343;
+  background: #e04343;
+  color: #ffffff;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-schedule-mid-red:hover:not(:disabled) {
+  background: #c93434;
+  border-color: #c93434;
 }
 
 .subjects-list-card .subject-item-top strong {
-  font-size: 1.08rem;
+  font-size: 1.15rem;
+  font-weight: 700;
 }
 
-.subjects-list-card .subject-item-meta {
-  font-size: 0.98rem;
-}
-
+.subjects-list-card .subject-item-meta,
 .subjects-list-card .subject-item-footer {
+  font-size: 1rem;
+}
+
+.subjects-list-card .pill,
+.subjects-list-card .table-action-btn {
   font-size: 0.95rem;
 }
 

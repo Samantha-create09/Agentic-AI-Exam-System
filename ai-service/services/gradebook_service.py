@@ -7,7 +7,6 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from services.google_forms_service import GoogleFormsService
-from utils.text_utils import is_close_answer_match
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GRADEBOOKS_DIR = os.path.join(BASE_DIR, "data", "gradebooks")
@@ -40,131 +39,6 @@ def _extract_form_id(exam: dict) -> str:
         if match:
             return match.group(1)
     return ""
-
-
-def _normalize_question_key(text: str) -> str:
-    return " ".join(str(text or "").split()).strip().casefold()
-
-
-def _build_passed_question_lookup(exam: dict) -> tuple[dict[str, dict], list[dict]]:
-    by_title: dict[str, dict] = {}
-    ordered: list[dict] = []
-    for q in exam.get("questions") or []:
-        if not isinstance(q, dict):
-            continue
-        q_type = str(q.get("type") or "").upper()
-        accepted = [
-            str(a).strip()
-            for a in (q.get("acceptedAnswers") or [])
-            if str(a).strip()
-        ]
-        corr = str(q.get("correctAnswer") or "").strip()
-        if corr and corr not in accepted:
-            accepted.insert(0, corr)
-        item = {
-            "question": str(q.get("question") or "").strip(),
-            "type": q_type,
-            "isText": q_type in ("FILL_BLANK", "SHORT_ANSWER"),
-            "acceptedAnswers": accepted,
-            "marks": max(1, int(q.get("marks") or 1)),
-            "questionId": str(q.get("question_id") or "").strip(),
-        }
-        ordered.append(item)
-        key = _normalize_question_key(item["question"])
-        if key:
-            by_title[key] = item
-    return by_title, ordered
-
-
-def _rescore_response_with_typo_tolerance(
-    resp: dict,
-    form_structure: dict[str, dict],
-    exam: dict,
-) -> float | int | None:
-    """
-    Apply 1-letter Damerau-Levenshtein typo tolerance via is_close_answer_match()
-    for FILL_BLANK / SHORT_ANSWER answers where Google Forms awarded 0 points.
-    """
-    raw_total = resp.get("totalScore")
-    answers = resp.get("answers") or {}
-    if not isinstance(answers, dict) or not answers:
-        return raw_total
-
-    by_title, ordered_questions = _build_passed_question_lookup(exam)
-    if not isinstance(form_structure, dict):
-        form_structure = {}
-
-    if not form_structure and not ordered_questions:
-        return raw_total
-
-    # Identify if passed questions have a clean fallback when form_structure is absent
-    by_qid = {q["questionId"]: q for q in ordered_questions if q["questionId"]}
-    text_questions = [q for q in ordered_questions if q["isText"]]
-
-    bonus_marks = 0.0
-    answer_items = list(answers.items())
-
-    for idx, (qid, ans) in enumerate(answer_items):
-        if not isinstance(ans, dict):
-            continue
-
-        text_list = (ans.get("textAnswers") or {}).get("answers") or []
-        if not text_list:
-            continue
-        student_text = str((text_list[0] or {}).get("value") or "").strip()
-        if not student_text:
-            continue
-
-        grade_info = ans.get("grade") if isinstance(ans.get("grade"), dict) else {}
-        awarded = grade_info.get("score")
-        if awarded is not None and float(awarded) > 0:
-            continue
-
-        # Resolve question metadata (form_structure first, enriched with passed questions)
-        meta = form_structure.get(qid)
-        passed = None
-        if meta:
-            passed = by_title.get(_normalize_question_key(meta.get("title", "")))
-        elif qid in by_qid:
-            passed = by_qid[qid]
-        elif idx < len(ordered_questions) and len(answer_items) == len(ordered_questions):
-            passed = ordered_questions[idx]
-        elif len(answer_items) == 1 and len(text_questions) == 1:
-            passed = text_questions[0]
-
-        is_text_q = (
-            bool(passed and passed["isText"])
-            or bool(meta and meta.get("isText") and (passed is None or passed["isText"]))
-        )
-        if not is_text_q:
-            continue
-
-        accepted_answers: list[str] = []
-        if passed:
-            accepted_answers.extend(passed["acceptedAnswers"])
-        if meta:
-            for ans_val in meta.get("acceptedAnswers") or []:
-                if ans_val not in accepted_answers:
-                    accepted_answers.append(ans_val)
-
-        if not accepted_answers:
-            continue
-
-        marks = (
-            int(passed["marks"])
-            if passed and passed.get("marks")
-            else int((meta or {}).get("marks") or 1)
-        )
-
-        if is_close_answer_match(student_text, accepted_answers, max_distance=1):
-            bonus_marks += float(marks)
-
-    if bonus_marks <= 0:
-        return raw_total
-
-    base_score = float(raw_total) if raw_total is not None else 0.0
-    adjusted = base_score + bonus_marks
-    return int(adjusted) if adjusted.is_integer() else round(adjusted, 2)
 
 
 def _pick_latest_submissions(responses: list[dict]) -> dict[str, dict]:
@@ -244,20 +118,7 @@ def sync_subject_gradebook(
             })
         elif service is not None:
             try:
-                form_structure = {}
-                if hasattr(service, "get_form_structure"):
-                    try:
-                        maybe_struct = service.get_form_structure(form_id)
-                        if isinstance(maybe_struct, dict):
-                            form_structure = maybe_struct
-                    except Exception:
-                        form_structure = {}
-
                 raw_responses = service.get_form_responses(form_id)
-                for resp in raw_responses:
-                    resp["totalScore"] = _rescore_response_with_typo_tolerance(
-                        resp, form_structure, exam
-                    )
                 submissions_by_email = _pick_latest_submissions(raw_responses)
             except Exception as exc:
                 exam_errors.append({

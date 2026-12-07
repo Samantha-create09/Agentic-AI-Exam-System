@@ -13,7 +13,7 @@ const typeFields = [
     {
         key: "fill_blank_count",
         label: "Fill in the Blank",
-        note: "1 blank per question; 1-character typo tolerance supported during evaluation"
+        note: "1 blank per question; include valid spelling/plural variations in Accepted answers for exact Google Forms auto-grading."
     },
     {
         key: "short_answer_count",

@@ -600,14 +600,14 @@ function PublishedExams() {
                           </div>
                         )}
 
-                        {/* Lightened Google Forms Action Buttons */}
+                        {/* Action Buttons */}
                         <div className="published-card-actions">
                           {exam.formUrl && (
                             <a
                               href={exam.formUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="secondary-button table-action-btn"
+                              className="btn-form-open"
                             >
                               Open Student Form
                             </a>
@@ -618,7 +618,7 @@ function PublishedExams() {
                                 href={baseEditUrl}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="secondary-button table-action-btn"
+                                className="secondary-button btn-form-secondary"
                               >
                                 Edit Form
                               </a>
@@ -626,7 +626,7 @@ function PublishedExams() {
                                 href={`${baseEditUrl}#responses`}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="secondary-button table-action-btn"
+                                className="secondary-button btn-form-secondary"
                               >
                                 Student Responses
                               </a>
@@ -634,7 +634,7 @@ function PublishedExams() {
                                 href={`${baseEditUrl}#settings`}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="btn-schedule-soft table-action-btn"
+                                className="btn-schedule-mid-red"
                                 title="Open Form Settings to toggle 'Accepting responses' and 'Limit to 1 response'"
                               >
                                 Schedule / Expiry Settings

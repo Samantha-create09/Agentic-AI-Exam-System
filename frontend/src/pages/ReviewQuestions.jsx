@@ -669,13 +669,10 @@ export default function ReviewQuestions() {
                                                             />
                                                         </label>
                                                         <div className="typo-tolerance-note">
-                                                            <span className="pill pill-teal">Typo Tolerance Active</span>
+                                                            <span className="pill pill-indigo">Exact Auto-Grading</span>
                                                             <span>
-                                                                1-letter typo tolerance is applied automatically during{" "}
-                                                                <strong>AAES Master Grade Sheet sync</strong> (Google Forms&apos; own
-                                                                preview only checks exact spelling): words &ge; 4 characters like{" "}
-                                                                <code>queue</code> accept minor typos such as{" "}
-                                                                <code>Queuee</code>, <code>queu</code>, or <code>queues</code>.
+                                                                1 blank per question; include valid spelling/plural variations in Accepted
+                                                                answers for exact Google Forms auto-grading.
                                                             </span>
                                                         </div>
                                                     </div>
