@@ -4,7 +4,9 @@ import Sidebar from "../components/Sidebar";
 import WorkflowStepper from "../components/WorkflowStepper";
 import {
   loadPublishedExams,
+  loadPublishedGenerationIds,
   loadSubjects,
+  markGenerationIdPublished,
   savePublishedExams,
 } from "../utils/subjectsStorage";
 
@@ -32,6 +34,26 @@ async function api(url, body) {
   return data;
 }
 
+function DualRemindersBox() {
+  return (
+    <div className="dual-reminder-box" role="status">
+      <p>
+        <strong>Reminder 1:</strong> Google Forms API does not expose &apos;Limit to 1
+        response&apos;. Click <strong>Open Form Editor</strong> → <strong>Settings</strong>{" "}
+        → <strong>Responses</strong> → turn ON <strong>&apos;Limit to 1 response&apos;</strong>{" "}
+        before sharing.
+      </p>
+      <p>
+        <strong>Reminder 2:</strong> To set an Exam Expiry Date &amp; Time, click{" "}
+        <strong>Open Form Editor</strong> → <strong>Responses</strong> → toggle{" "}
+        <strong>&apos;Accepting responses&apos;</strong> OFF at the deadline, OR click{" "}
+        <strong>More (⋮)</strong> → <strong>Get add-ons</strong> → install{" "}
+        <strong>&apos;FormLimiter&apos;</strong> to schedule automatic closing.
+      </p>
+    </div>
+  );
+}
+
 function PublishExam() {
   const navigate = useNavigate();
 
@@ -47,6 +69,10 @@ function PublishExam() {
   const [pendingQuestions, setPendingQuestions] = useState(() =>
     readSession("generatedQuestions", [])
   );
+  const [hasPendingFlag, setHasPendingFlag] = useState(
+    () => sessionStorage.getItem("pendingPublish") === "true"
+  );
+
   const settings = useMemo(
     () => readSession("generationSettings", {}),
     []
@@ -77,17 +103,35 @@ function PublishExam() {
     [subjects, examSubjectId, examSubject]
   );
 
+  function clearDraftSessionStorage() {
+    sessionStorage.removeItem("pendingPublish");
+    sessionStorage.removeItem("generatedQuestions");
+    sessionStorage.removeItem("generationId");
+    sessionStorage.removeItem("examTitle");
+    sessionStorage.removeItem("generationSummary");
+  }
+
   useEffect(() => {
+    const publishedIds = loadPublishedGenerationIds();
+    if (generationId && publishedIds.includes(generationId)) {
+      clearDraftSessionStorage();
+      setGenerationId("");
+      setPendingQuestions([]);
+      setHasPendingFlag(false);
+      setAlreadyPublishedNotice(true);
+      return;
+    }
+
     if (!generationId) return;
     fetch(`${API_URL}/api/generation/${encodeURIComponent(generationId)}`)
       .then((res) => res.json().catch(() => ({})))
       .then((data) => {
         if (data?.status === "published") {
-          sessionStorage.removeItem("pendingPublish");
-          sessionStorage.removeItem("generatedQuestions");
-          sessionStorage.removeItem("generationId");
+          markGenerationIdPublished(generationId);
+          clearDraftSessionStorage();
           setGenerationId("");
           setPendingQuestions([]);
+          setHasPendingFlag(false);
           setAlreadyPublishedNotice(true);
         }
       })
@@ -112,8 +156,14 @@ function PublishExam() {
 
   async function handlePublish() {
     setError("");
-    if (publishedResult || alreadyPublishedNotice) {
-      setError("This exam has already been published and cannot be republished.");
+    const publishedIds = loadPublishedGenerationIds();
+    if (
+      publishedResult ||
+      alreadyPublishedNotice ||
+      (generationId && publishedIds.includes(generationId)) ||
+      !hasPendingFlag
+    ) {
+      setError("This exam has already been published or is not ready for publishing.");
       return;
     }
     if (!pendingQuestions.length) {
@@ -124,7 +174,20 @@ function PublishExam() {
     const enrolledStudents = (linkedSubject?.students || []).map((st) => ({
       rollNo: st.rollNo || "",
       name: st.name || "",
-      email: st.email || "",
+      email: (st.email || "").trim().toLowerCase(),
+    }));
+
+    const questionsPayload = pendingQuestions.map((q) => ({
+      question: q.question,
+      type: q.type,
+      options: q.options || [],
+      correctAnswer: q.correctAnswer || "",
+      acceptedAnswers: q.acceptedAnswers || [],
+      marks: Number(q.marks || marksPerQuestion) === 2 ? 2 : 1,
+      bloomLevel: q.bloomLevel,
+      difficulty: q.difficulty,
+      concept: q.concept || "",
+      explanation: q.explanation || "",
     }));
 
     setPublishing(true);
@@ -136,18 +199,7 @@ function PublishExam() {
         subject_name: linkedSubject?.name || examSubject || "",
         course_code: linkedSubject?.courseCode || "",
         students: enrolledStudents,
-        questions: pendingQuestions.map((q) => ({
-          question: q.question,
-          type: q.type,
-          options: q.options || [],
-          correctAnswer: q.correctAnswer || "",
-          acceptedAnswers: q.acceptedAnswers || [],
-          marks: Number(q.marks || marksPerQuestion) === 2 ? 2 : 1,
-          bloomLevel: q.bloomLevel,
-          difficulty: q.difficulty,
-          concept: q.concept || "",
-          explanation: q.explanation || "",
-        })),
+        questions: questionsPayload,
       });
 
       const form = data.form || {};
@@ -158,20 +210,25 @@ function PublishExam() {
         editUrl: form.editUrl || "",
         title: form.title || examTitle,
         formTitle: form.title || examTitle,
+        generationId: generationId || "",
         subjectId: linkedSubject?.id || examSubjectId || "",
         subjectName: linkedSubject?.name || examSubject || "",
         courseCode: linkedSubject?.courseCode || "",
         questionCount: form.questionCount ?? pendingQuestions.length,
         totalMarks,
+        questions: questionsPayload,
         publishedAt: new Date().toISOString(),
       };
 
+      if (generationId) {
+        markGenerationIdPublished(generationId);
+      }
+
       if (formUrl) {
         sessionStorage.setItem("publishedForm", JSON.stringify(publishedExam));
-        sessionStorage.removeItem("pendingPublish");
-        sessionStorage.removeItem("generatedQuestions");
-        sessionStorage.removeItem("generationId");
+        clearDraftSessionStorage();
         setGenerationId("");
+        setHasPendingFlag(false);
         const existingList = loadPublishedExams();
         const nextList = [
           publishedExam,
@@ -187,6 +244,10 @@ function PublishExam() {
       setPublishing(false);
     }
   }
+
+  const canShowPublishFlow =
+    (hasPendingFlag && pendingQuestions.length > 0 && !alreadyPublishedNotice) ||
+    Boolean(publishedResult);
 
   return (
     <div className="app-layout">
@@ -244,12 +305,12 @@ function PublishExam() {
                   </Link>
                 </div>
               </div>
-            ) : pendingQuestions.length === 0 && !publishedResult ? (
+            ) : !canShowPublishFlow ? (
               <div className="workflow-card">
-                <h2>No reviewed paper loaded</h2>
+                <h2>No reviewed paper ready to publish</h2>
                 <p className="workflow-step">
-                  Select an exam session in Review Questions or create a new exam paper
-                  before publishing to Google Forms.
+                  Open an unpublished draft in Review Questions and click &ldquo;Continue to
+                  Publish (Step 4)&rdquo;, or create a new exam.
                 </p>
                 <div className="workflow-actions">
                   <button
@@ -259,13 +320,9 @@ function PublishExam() {
                   >
                     Go to Review Questions
                   </button>
-                  <button
-                    type="button"
-                    className="primary-button"
-                    onClick={() => navigate("/generate-questions")}
-                  >
-                    Create New Exam
-                  </button>
+                  <Link to="/published-exams" className="primary-button">
+                    View Published Exams
+                  </Link>
                 </div>
               </div>
             ) : (
@@ -375,35 +432,34 @@ function PublishExam() {
                       </div>
                     )}
 
-                    <div className="amber-notice-box" role="status">
-                      <strong>Reminder:</strong> Google Forms API does not expose &apos;Limit to 1
-                      response&apos;. Click <strong>Open Form Editor</strong> →{" "}
-                      <strong>Settings</strong> → <strong>Responses</strong> → turn ON{" "}
-                      <strong>&apos;Limit to 1 response&apos;</strong> before sharing.
-                    </div>
+                    <DualRemindersBox />
                   </>
                 )}
 
                 {!publishedResult && (
-                  <div className="workflow-actions">
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      onClick={() => navigate("/review-questions")}
-                    >
-                      Back to Review
-                    </button>
-                    <button
-                      type="button"
-                      className="primary-button"
-                      onClick={handlePublish}
-                      disabled={publishing || !pendingQuestions.length}
-                    >
-                      {publishing
-                        ? "Publishing to Google Forms..."
-                        : "Publish to Google Forms"}
-                    </button>
-                  </div>
+                  <>
+                    <div className="workflow-actions">
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() => navigate("/review-questions")}
+                      >
+                        Back to Review
+                      </button>
+                      <button
+                        type="button"
+                        className="primary-button"
+                        onClick={handlePublish}
+                        disabled={publishing || !pendingQuestions.length}
+                      >
+                        {publishing
+                          ? "Publishing to Google Forms..."
+                          : "Publish to Google Forms"}
+                      </button>
+                    </div>
+
+                    <DualRemindersBox />
+                  </>
                 )}
               </section>
             )}

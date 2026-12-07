@@ -159,11 +159,11 @@ function Dashboard() {
           </section>
 
           <section className="dashboard-stats dashboard-stats-four">
-            <Link to="/add-subject" className="dashboard-stat dashboard-stat-link">
+            <Link to="/add-subject" className="dashboard-stat dashboard-stat-link kpi-card kpi-card-indigo">
               <span className="dashboard-stat-icon" aria-hidden="true">
                 <svg
-                  width="20"
-                  height="20"
+                  width="18"
+                  height="18"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -182,11 +182,11 @@ function Dashboard() {
               </div>
             </Link>
 
-            <article className="dashboard-stat">
-              <span className="dashboard-stat-icon" aria-hidden="true">
+            <article className="dashboard-stat kpi-card kpi-card-teal">
+              <span className="dashboard-stat-icon kpi-teal-icon" aria-hidden="true">
                 <svg
-                  width="20"
-                  height="20"
+                  width="18"
+                  height="18"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -204,11 +204,11 @@ function Dashboard() {
               </div>
             </article>
 
-            <article className="dashboard-stat">
-              <span className="dashboard-stat-icon" aria-hidden="true">
+            <article className="dashboard-stat kpi-card kpi-card-emerald">
+              <span className="dashboard-stat-icon kpi-emerald-icon" aria-hidden="true">
                 <svg
-                  width="20"
-                  height="20"
+                  width="18"
+                  height="18"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -227,11 +227,11 @@ function Dashboard() {
               </div>
             </article>
 
-            <article className="dashboard-stat">
-              <span className="dashboard-stat-icon" aria-hidden="true">
+            <article className="dashboard-stat kpi-card kpi-card-amber">
+              <span className="dashboard-stat-icon kpi-gold-icon" aria-hidden="true">
                 <svg
-                  width="20"
-                  height="20"
+                  width="18"
+                  height="18"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -253,8 +253,8 @@ function Dashboard() {
                 </h2>
                 <small>
                   {weeklyChart.totalResponses > 0
-                    ? "Synced from Master Grade Sheets"
-                    : "Sync in Results to track"}
+                    ? "Synced from Grade Sheets"
+                    : "Sync in Results"}
                 </small>
               </div>
             </article>

@@ -252,7 +252,7 @@ function AddSubject() {
           )}
 
           <div className="add-subject-grid">
-            <section className="workflow-card subject-panel-card">
+            <section className="workflow-card subject-panel-card subjects-list-card">
               <div className="section-title-row">
                 <span className="section-number">01</span>
                 <h2>{editingSubjectId ? "Edit Subject" : "Add a New Subject"}</h2>
@@ -356,7 +356,7 @@ function AddSubject() {
               </form>
             </section>
 
-            <section className="workflow-card subject-panel-card">
+            <section className="workflow-card subject-panel-card subjects-list-card">
               <div className="section-title-row">
                 <span className="section-number">02</span>
                 <h2>Your Subjects ({sortedSubjects.length})</h2>
@@ -412,7 +412,7 @@ function AddSubject() {
                             </button>
                             <button
                               type="button"
-                              className="btn-danger-soft table-action-btn"
+                              className="btn-danger-dark table-action-btn"
                               onClick={() => handleDeleteSubject(subject.id)}
                             >
                               Remove

@@ -260,17 +260,17 @@ def send_student_invitations(subject_info: dict, students: list[dict]) -> dict:
 
                 html_body = f"""
                 <div style="font-family:Inter,Segoe UI,Arial,sans-serif;background:#F6F7FB;padding:24px;">
-                  <div style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E6F0;border-radius:12px;overflow:hidden;">
-                    <div style="background:#141842;color:#FFFFFF;padding:20px 24px;">
-                      <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#F5C542;font-weight:700;">Agentic AI Exam System</div>
-                      <h2 style="margin:6px 0 0;font-size:20px;color:#FFFFFF;">Course Enrollment Notification</h2>
+                  <div style="max-width:580px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E6F0;border-radius:12px;overflow:hidden;">
+                    <div style="background:#141842;color:#FFFFFF;padding:22px 26px;">
+                      <div style="font-size:13px;letter-spacing:0.08em;text-transform:uppercase;color:#F5C542;font-weight:700;">Agentic AI Exam System</div>
+                      <h2 style="margin:8px 0 0;font-size:23px;line-height:1.3;color:#FFFFFF;">Course Enrollment Notification</h2>
                     </div>
-                    <div style="padding:24px;color:#141842;line-height:1.6;">
-                      <p style="margin-top:0;">Hello <strong>{escape(student_name)}</strong>,</p>
-                      <p>You have been enrolled in <strong>{escape(subject_name)}</strong>
-                        {f'<br><span style="color:#5B6482;font-size:14px;">{escape(course_meta)}</span>' if course_meta else ''}
+                    <div style="padding:26px;color:#141842;font-size:16px;line-height:1.65;">
+                      <p style="margin-top:0;font-size:17px;">Hello <strong>{escape(student_name)}</strong>,</p>
+                      <p style="font-size:16px;line-height:1.65;">You have been enrolled in <strong>{escape(subject_name)}</strong>
+                        {f'<br><span style="color:#5B6482;font-size:15.5px;">{escape(course_meta)}</span>' if course_meta else ''}
                       </p>
-                      <p style="margin:18px 0 0;padding:14px 16px;background:#FAFDFE;border:1px solid #E2E6F0;border-radius:8px;font-size:13.5px;color:#333B59;">
+                      <p style="margin:20px 0 0;padding:16px 18px;background:#FAFBFE;border:1px solid #E2E6F0;border-radius:8px;font-size:16px;line-height:1.65;color:#333B59;">
                         If you have any questions or believe you were enrolled by mistake, please contact your instructor at
                         <a href="mailto:{escape(smtp_email)}" style="color:#3B49DF;font-weight:600;">{escape(smtp_email)}</a>.
                       </p>
@@ -397,27 +397,27 @@ def send_exam_published_emails(exam_info: dict, students: list[dict]) -> dict:
 
                 html_body = f"""
                 <div style="font-family:Inter,Segoe UI,Arial,sans-serif;background:#F6F7FB;padding:24px;">
-                  <div style="max-width:580px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E6F0;border-radius:12px;overflow:hidden;">
-                    <div style="background:#141842;color:#FFFFFF;padding:20px 24px;">
-                      <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#F5C542;font-weight:700;">Agentic AI Exam System</div>
-                      <h2 style="margin:6px 0 0;font-size:20px;color:#FFFFFF;">{escape(exam_title)}</h2>
+                  <div style="max-width:600px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E6F0;border-radius:12px;overflow:hidden;">
+                    <div style="background:#141842;color:#FFFFFF;padding:22px 26px;">
+                      <div style="font-size:13px;letter-spacing:0.08em;text-transform:uppercase;color:#F5C542;font-weight:700;">Agentic AI Exam System</div>
+                      <h2 style="margin:8px 0 0;font-size:23px;line-height:1.3;color:#FFFFFF;">{escape(exam_title)}</h2>
                     </div>
-                    <div style="padding:24px;color:#141842;line-height:1.6;">
-                      <p style="margin-top:0;">Hello <strong>{escape(student_name)}</strong>,</p>
-                      <p>An online examination is now open for submission:</p>
-                      <div style="background:#F6F7FB;border:1px solid #E2E6F0;border-radius:10px;padding:14px 16px;margin:16px 0;font-size:14px;">
+                    <div style="padding:26px;color:#141842;font-size:16px;line-height:1.65;">
+                      <p style="margin-top:0;font-size:17px;">Hello <strong>{escape(student_name)}</strong>,</p>
+                      <p style="font-size:16px;line-height:1.65;">An online examination is now open for submission:</p>
+                      <div style="background:#F6F7FB;border:1px solid #E2E6F0;border-radius:10px;padding:16px 18px;margin:18px 0;font-size:16px;line-height:1.65;">
                         {f'<div><strong>Subject:</strong> {escape(subject_line)}</div>' if subject_line else ''}
                         <div><strong>Total Questions:</strong> {question_count}</div>
                         <div><strong>Marks per Question:</strong> {marks_per_question}</div>
                         <div><strong>Total Marks:</strong> {total_marks}</div>
                       </div>
-                      <p style="margin:22px 0;">
-                        <a href="{escape(form_url)}" style="display:inline-block;background:#3B49DF;color:#FFFFFF;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:600;">Start Exam (Google Form)</a>
+                      <p style="margin:24px 0;">
+                        <a href="{escape(form_url)}" style="display:inline-block;background:#3B49DF;color:#FFFFFF;text-decoration:none;padding:14px 24px;border-radius:8px;font-size:16px;font-weight:700;">Start Exam (Google Form)</a>
                       </p>
-                      <p style="font-size:13px;color:#5B6482;">
+                      <p style="font-size:15px;color:#5B6482;line-height:1.6;">
                         Direct link: <a href="{escape(form_url)}" style="color:#3B49DF;">{escape(form_url)}</a>
                       </p>
-                      <p style="margin:18px 0 0;padding:12px 14px;background:#FEF6E0;border:1px solid #F1DCA1;border-radius:8px;font-size:13px;color:#7A5100;">
+                      <p style="margin:20px 0 0;padding:14px 16px;background:#FEF6E0;border:1px solid #F1DCA1;border-radius:8px;font-size:15.5px;line-height:1.65;color:#7A5100;">
                         Please sign in with your registered email address (<strong>{escape(recipient)}</strong>).
                         If you encounter any issue, contact your instructor at
                         <a href="mailto:{escape(smtp_email)}" style="color:#141842;font-weight:600;">{escape(smtp_email)}</a>.

@@ -941,8 +941,43 @@ class GoogleFormsService:
         }
 
     # ============================================================
-    # FETCH FORM RESPONSES
+    # FETCH FORM STRUCTURE & RESPONSES
     # ============================================================
+
+    def get_form_structure(self, form_id: str) -> dict[str, dict]:
+        """
+        Fetch GET /v1/forms/{form_id} and map each questionId to its
+        title, question type flag (isText), pointValue, and acceptedAnswers.
+        """
+        if not form_id:
+            return {}
+
+        form_data = self._request("GET", f"{self.BASE_URL}/forms/{form_id}")
+        question_map: dict[str, dict] = {}
+
+        for item in form_data.get("items", []):
+            q_item = (item or {}).get("questionItem") or {}
+            question = q_item.get("question") or {}
+            qid = str(question.get("questionId") or "").strip()
+            if not qid:
+                continue
+
+            grading = question.get("grading") or {}
+            raw_answers = (grading.get("correctAnswers") or {}).get("answers") or []
+            accepted = [
+                str(ans.get("value") or "").strip()
+                for ans in raw_answers
+                if str(ans.get("value") or "").strip()
+            ]
+            question_map[qid] = {
+                "questionId": qid,
+                "title": str(item.get("title") or "").strip(),
+                "isText": "textQuestion" in question,
+                "marks": grading.get("pointValue") or 1,
+                "acceptedAnswers": accepted,
+            }
+
+        return question_map
 
     def get_form_responses(self, form_id: str) -> list[dict]:
         """

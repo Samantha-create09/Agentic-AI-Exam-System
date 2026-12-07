@@ -2,9 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import {
+  extractFormId,
+  findGradeSheetForSubject,
   loadGradeSheetsCache,
   loadPublishedExams,
   loadSubjects,
+  normalizeExamKey,
   saveGradeSheetSnapshot,
   savePublishedExams,
 } from "../utils/subjectsStorage";
@@ -21,16 +24,6 @@ function sortExamsNewestFirst(list) {
     }
     return String(b?.publishedAt || "").localeCompare(String(a?.publishedAt || ""));
   });
-}
-
-function extractFormId(exam) {
-  if (exam?.formId) return String(exam.formId).trim();
-  for (const key of ["editUrl", "formUrl"]) {
-    const val = String(exam?.[key] || "");
-    const match = val.match(/\/forms\/d\/(?!e\/)([a-zA-Z0-9_-]+)/);
-    if (match) return match[1];
-  }
-  return "";
 }
 
 function matchesSubject(exam, subject) {
@@ -59,83 +52,115 @@ function findMatchingSubject(exam, subjects) {
 
 function computeExamSubmissionStatus(exam, subject, gradeSheetsCache) {
   const enrolled = subject?.students || [];
-  const snapshot = subject ? gradeSheetsCache?.[subject.id] : null;
+  const snapshot = findGradeSheetForSubject(gradeSheetsCache, subject);
   const examFormId = extractFormId(exam);
+  const canonicalKey = normalizeExamKey(exam);
 
-  let testIdx = -1;
+  let examBucket = null;
   let totalMarks = exam.totalMarks || exam.questionCount || 1;
   let isSynced = false;
 
-  if (snapshot && Array.isArray(snapshot.exams)) {
-    testIdx = snapshot.exams.findIndex((ex) => {
-      const snapFormId = extractFormId(ex);
-      if (examFormId && snapFormId && examFormId === snapFormId) return true;
-      if (exam.formUrl && ex.formUrl && exam.formUrl === ex.formUrl) return true;
+  if (snapshot) {
+    const candidateKeys = [
+      canonicalKey,
+      examFormId ? `id:${examFormId}` : "",
+      exam.formUrl ? `url:${String(exam.formUrl).trim()}` : "",
+      exam.title ? `title:${String(exam.title).trim().toLowerCase()}` : "",
+      exam.formTitle ? `title:${String(exam.formTitle).trim().toLowerCase()}` : "",
+    ].filter(Boolean);
+
+    if (snapshot.submissionsByExam) {
+      for (const key of candidateKeys) {
+        if (snapshot.submissionsByExam[key]) {
+          examBucket = snapshot.submissionsByExam[key];
+          isSynced = true;
+          break;
+        }
+      }
+    }
+
+    // Match exam index in snapshot.exams as fallback or to fetch totalMarks
+    const matchedIdx = (snapshot.exams || []).findIndex((ex) => {
+      const snapFid = extractFormId(ex);
+      if (examFormId && snapFid && examFormId === snapFid) return true;
+      if (exam.formUrl && ex.formUrl && String(exam.formUrl).trim() === String(ex.formUrl).trim()) {
+        return true;
+      }
       if (
-        exam.title &&
+        (exam.title || exam.formTitle) &&
         ex.title &&
-        exam.title.trim().toLowerCase() === ex.title.trim().toLowerCase()
+        String(exam.title || exam.formTitle).trim().toLowerCase() ===
+          String(ex.title).trim().toLowerCase()
       ) {
         return true;
       }
       return false;
     });
-    if (testIdx !== -1 && Array.isArray(snapshot.rows)) {
-      isSynced = true;
-      totalMarks = snapshot.exams[testIdx]?.totalMarks || totalMarks;
+
+    if (matchedIdx !== -1) {
+      totalMarks = snapshot.exams[matchedIdx]?.totalMarks || totalMarks;
+      if (!isSynced && Array.isArray(snapshot.rows)) {
+        isSynced = true;
+        examBucket = {};
+        for (const row of snapshot.rows) {
+          const emailKey = (row.email || "").trim().toLowerCase();
+          const score = row.scores?.[matchedIdx];
+          if (emailKey && score !== null && score !== undefined) {
+            examBucket[emailKey] = {
+              score,
+              totalMarks,
+              name: row.name,
+              rollNo: row.rollNo,
+              unlisted: Boolean(row.unlisted),
+            };
+          }
+        }
+      }
     }
   }
 
   const doneList = [];
   const missingList = [];
+  const seenEmails = new Set();
 
-  if (isSynced) {
-    const rowsByEmail = new Map();
-    for (const row of snapshot.rows) {
-      const emailKey = (row.email || "").trim().toLowerCase();
-      if (emailKey) rowsByEmail.set(emailKey, row);
-    }
-
+  if (isSynced && examBucket) {
     for (const st of enrolled) {
       const emailKey = (st.email || "").trim().toLowerCase();
-      const row = rowsByEmail.get(emailKey);
-      const score = row && Array.isArray(row.scores) ? row.scores[testIdx] : null;
-      if (score !== null && score !== undefined) {
+      if (!emailKey) continue;
+      seenEmails.add(emailKey);
+      const entry = examBucket[emailKey];
+      if (entry && entry.score !== null && entry.score !== undefined) {
         doneList.push({
-          name: st.name || row?.name || emailKey,
-          email: st.email || emailKey,
-          rollNo: st.rollNo || "",
-          score,
-          totalMarks,
+          name: st.name || entry.name || emailKey,
+          email: emailKey,
+          rollNo: st.rollNo || entry.rollNo || "",
+          score: entry.score,
+          totalMarks: entry.totalMarks || totalMarks,
         });
       } else {
         missingList.push({
           name: st.name || emailKey,
-          email: st.email || emailKey,
+          email: emailKey,
           rollNo: st.rollNo || "",
         });
       }
     }
 
-    // Include unlisted respondents in Done list if present
-    for (const row of snapshot.rows) {
-      if (!row.unlisted) continue;
-      const score = Array.isArray(row.scores) ? row.scores[testIdx] : null;
-      if (score !== null && score !== undefined) {
-        doneList.push({
-          name: `${row.name || "Unlisted Respondent"} (Unlisted)`,
-          email: row.email,
-          rollNo: "Unlisted",
-          score,
-          totalMarks,
-        });
-      }
+    for (const [emailKey, entry] of Object.entries(examBucket)) {
+      if (seenEmails.has(emailKey)) continue;
+      doneList.push({
+        name: `${entry.name || "Unlisted Respondent"} (Unlisted)`,
+        email: emailKey,
+        rollNo: "Unlisted",
+        score: entry.score,
+        totalMarks: entry.totalMarks || totalMarks,
+      });
     }
   } else {
     for (const st of enrolled) {
       missingList.push({
         name: st.name || st.email,
-        email: st.email,
+        email: (st.email || "").trim().toLowerCase(),
         rollNo: st.rollNo || "",
       });
     }
@@ -150,6 +175,26 @@ function computeExamSubmissionStatus(exam, subject, gradeSheetsCache) {
     isSynced,
     syncedAt: snapshot?.syncedAt || null,
   };
+}
+
+function DualRemindersBox() {
+  return (
+    <div className="dual-reminder-box" role="status">
+      <p>
+        <strong>Reminder 1:</strong> Google Forms API does not expose &apos;Limit to 1
+        response&apos;. Click <strong>Open Form Editor</strong> → <strong>Settings</strong>{" "}
+        → <strong>Responses</strong> → turn ON <strong>&apos;Limit to 1 response&apos;</strong>{" "}
+        before sharing.
+      </p>
+      <p>
+        <strong>Reminder 2:</strong> To set an Exam Expiry Date &amp; Time, click{" "}
+        <strong>Open Form Editor</strong> → <strong>Responses</strong> → toggle{" "}
+        <strong>&apos;Accepting responses&apos;</strong> OFF at the deadline, OR click{" "}
+        <strong>More (⋮)</strong> → <strong>Get add-ons</strong> → install{" "}
+        <strong>&apos;FormLimiter&apos;</strong> to schedule automatic closing.
+      </p>
+    </div>
+  );
 }
 
 function PublishedExams() {
@@ -206,6 +251,7 @@ function PublishedExams() {
                   totalMarks: ex.totalMarks || ex.questionCount || 1,
                   questionCount: ex.questionCount || 1,
                   publishedAt: ex.publishedAt || "",
+                  questions: Array.isArray(ex.questions) ? ex.questions : [],
                 })),
               }),
             });
@@ -220,7 +266,7 @@ function PublishedExams() {
               continue;
             }
 
-            saveGradeSheetSnapshot(subj.id, data);
+            saveGradeSheetSnapshot(subj.id, data, subj);
             if (Array.isArray(data.examErrors) && data.examErrors.length > 0) {
               for (const errItem of data.examErrors) {
                 warnings.push(`${errItem.examTitle}: ${errItem.error}`);
@@ -241,12 +287,13 @@ function PublishedExams() {
     []
   );
 
+  // On mount: load locally stored published exams & cached grade sheets ONLY (no auto-sync)
   useEffect(() => {
     const list = sortExamsNewestFirst(loadPublishedExams());
     setExams(list);
     savePublishedExams(list);
-    syncAllSubjectsMarks(list, subjects);
-  }, [subjects, syncAllSubjectsMarks]);
+    setGradeSheetsCache(loadGradeSheetsCache());
+  }, []);
 
   const filteredExams = useMemo(() => {
     if (selectedSubjectFilter === "ALL") return exams;
@@ -285,8 +332,8 @@ function PublishedExams() {
             <p className="dashboard-eyebrow">Exam Archive &amp; Tracking</p>
             <h1>Published exams</h1>
             <p>
-              Filter exams by subject, sync live Google Forms submissions into Assigned / Done /
-              Missing counts, and launch Google Form controls.
+              Filter exams by subject, click Sync Marks to refresh Assigned / Done / Missing
+              counts, and launch Google Form controls.
             </p>
           </section>
 
@@ -341,15 +388,13 @@ function PublishedExams() {
               </div>
             )}
 
-            <div className="amber-notice-box" style={{ marginTop: "14px" }} role="status">
-              <strong>Reminder:</strong> Google Forms API does not expose &apos;Limit to 1
-              response&apos;. Click <strong>Open Form Editor</strong> →{" "}
-              <strong>Settings</strong> → <strong>Responses</strong> → turn ON{" "}
-              <strong>&apos;Limit to 1 response&apos;</strong> before sharing.
-            </div>
+            <DualRemindersBox />
           </section>
 
-          <section className="dashboard-section published-forms-section" style={{ marginTop: 0 }}>
+          <section
+            className="dashboard-section published-forms-section published-forms-light"
+            style={{ marginTop: 0 }}
+          >
             <div className="dashboard-section-heading">
               <div>
                 <h2>Your Google Forms</h2>
@@ -448,23 +493,22 @@ function PublishedExams() {
                           <span className="published-status">Published</span>
                         </div>
 
-                        {/* 3 Crisp Status Blocks: Assigned / Done / Missing */}
+                        {/* Light pastel Assigned / Done / Missing blocks */}
                         <div className="exam-status-blocks">
-                          <div className="exam-status-block status-assigned">
+                          <div className="exam-status-block status-assigned-soft">
                             <span>Assigned</span>
                             <strong>{status.assignedCount}</strong>
                           </div>
-                          <div className="exam-status-block status-done">
+                          <div className="exam-status-block status-done-soft">
                             <span>Done</span>
                             <strong>{status.doneCount}</strong>
                           </div>
-                          <div className="exam-status-block status-missing">
+                          <div className="exam-status-block status-missing-soft">
                             <span>Missing</span>
                             <strong>{status.missingCount}</strong>
                           </div>
                         </div>
 
-                        {/* View Student Status Toggle + Details */}
                         <div className="student-status-toggle-row">
                           <button
                             type="button"
@@ -477,9 +521,8 @@ function PublishedExams() {
 
                           {!status.isSynced && (
                             <span className="sync-hint-inline">
-                              {syncing
-                                ? "Syncing live Google Forms responses..."
-                                : "Click Sync Marks above or open Results to populate submissions."}
+                              Click <strong>Sync Marks</strong> above or open{" "}
+                              <Link to="/results">Results</Link> to populate submissions.
                             </span>
                           )}
                         </div>
@@ -557,14 +600,14 @@ function PublishedExams() {
                           </div>
                         )}
 
-                        {/* 4 Direct Google Forms Actions */}
+                        {/* Lightened Google Forms Action Buttons */}
                         <div className="published-card-actions">
                           {exam.formUrl && (
                             <a
                               href={exam.formUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="primary-button table-action-btn"
+                              className="secondary-button table-action-btn"
                             >
                               Open Student Form
                             </a>
@@ -591,7 +634,7 @@ function PublishedExams() {
                                 href={`${baseEditUrl}#settings`}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="btn-schedule-red"
+                                className="btn-schedule-soft table-action-btn"
                                 title="Open Form Settings to toggle 'Accepting responses' and 'Limit to 1 response'"
                               >
                                 Schedule / Expiry Settings
@@ -600,15 +643,9 @@ function PublishedExams() {
                           )}
                         </div>
 
-                        {baseEditUrl && (
-                          <p className="red-tip-text">
-                            Tip: In Schedule / Expiry Settings, you can toggle &apos;Accepting
-                            responses&apos; and &apos;Limit to 1 response&apos; directly inside
-                            Google Forms.
-                          </p>
-                        )}
-
-                        {!baseEditUrl && (
+                        {baseEditUrl ? (
+                          <DualRemindersBox />
+                        ) : (
                           <p className="published-note">
                             The editor URL was not returned for this form. Use the student
                             link only until the editor link is available.

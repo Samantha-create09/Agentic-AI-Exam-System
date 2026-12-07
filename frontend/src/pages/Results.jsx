@@ -2,6 +2,9 @@ import { Link } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Sidebar from "../components/Sidebar";
 import {
+  extractFormId,
+  findGradeSheetForSubject,
+  loadGradeSheetsCache,
   loadPublishedExams,
   loadSubjects,
   saveGradeSheetSnapshot,
@@ -30,6 +33,11 @@ function matchesSubject(exam, subject) {
   return false;
 }
 
+function parseMaxMarks(raw) {
+  const num = Number(String(raw ?? "").replace(/[^\d.]/g, ""));
+  return Number.isFinite(num) && num > 0 ? num : 1;
+}
+
 function computeStudentTrend(points) {
   const scored = points.filter((p) => p.pct !== null);
   if (scored.length === 0) {
@@ -53,17 +61,23 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
 
   const points = useMemo(() => {
     return (exams || []).map((ex, idx) => {
-      const score = student.scores?.[idx] ?? null;
-      const maxMarks = Math.max(1, Number(ex.totalMarks || 1));
+      const rawScore = student.scores?.[idx];
+      const hasScore =
+        rawScore !== null &&
+        rawScore !== undefined &&
+        rawScore !== "" &&
+        Number.isFinite(Number(rawScore));
+      const score = hasScore ? Number(rawScore) : null;
+      const maxMarks = parseMaxMarks(ex.totalMarks);
       const pct =
-        score !== null ? Math.round((Number(score) / maxMarks) * 1000) / 10 : null;
+        score !== null ? Math.round((score / maxMarks) * 1000) / 10 : null;
       return {
         index: idx,
         label: ex.testLabel || `Test ${idx + 1}`,
         title: ex.title || `Test ${idx + 1}`,
         score,
         maxMarks,
-        pct,
+        pct: pct !== null && Number.isFinite(pct) ? pct : null,
       };
     });
   }, [student, exams]);
@@ -85,14 +99,19 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
   const colStep = plotW / gridCols;
 
   const positioned = useMemo(() => {
+    const count = Math.max(points.length, 1);
     return points.map((pt, idx) => {
       const x =
         points.length === 1
           ? padLeft + colStep
-          : padLeft + (idx + 0.5) * (plotW / points.length);
+          : padLeft + (idx + 0.5) * (plotW / count);
+      const safePct =
+        pt.pct !== null && Number.isFinite(pt.pct)
+          ? Math.min(100, Math.max(0, pt.pct))
+          : null;
       const y =
-        pt.pct !== null
-          ? padTop + plotH - (Math.min(100, Math.max(0, pt.pct)) / 100) * plotH
+        safePct !== null
+          ? padTop + plotH - (safePct / 100) * plotH
           : padTop + plotH;
       return { ...pt, x, y };
     });
@@ -105,11 +124,20 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
     return positioned.map((pt) => pt.x);
   }, [points.length, gridCols, colStep, positioned]);
 
-  const lineSegments = useMemo(() => {
-    const scoredPts = positioned.filter((pt) => pt.pct !== null);
-    if (scoredPts.length < 2) return "";
-    return scoredPts.map((pt) => `${pt.x},${pt.y}`).join(" ");
-  }, [positioned]);
+  const scoredPoints = useMemo(
+    () =>
+      positioned.filter(
+        (pt) => pt.pct !== null && Number.isFinite(pt.x) && Number.isFinite(pt.y)
+      ),
+    [positioned]
+  );
+
+  const linePathD = useMemo(() => {
+    if (scoredPoints.length < 2) return "";
+    return scoredPoints
+      .map((pt, idx) => `${idx === 0 ? "M" : "L"} ${pt.x.toFixed(2)} ${pt.y.toFixed(2)}`)
+      .join(" ");
+  }, [scoredPoints]);
 
   const activePoint = hoveredIdx !== null ? positioned[hoveredIdx] : null;
   const angleLabels = points.length > 5;
@@ -179,7 +207,6 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
                       stroke="#CBD5E1"
                       strokeWidth="1"
                     />
-                    {/* Short Y-axis tick mark */}
                     <line
                       x1={padLeft - 6}
                       y1={y}
@@ -213,7 +240,6 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
                     stroke="#CBD5E1"
                     strokeWidth="1"
                   />
-                  {/* Short X-axis tick mark */}
                   <line
                     x1={gx}
                     y1={padTop + plotH}
@@ -245,15 +271,15 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
                 markerEnd="url(#textbook-arrow)"
               />
 
-              {/* Connected Turquoise Line */}
-              {lineSegments && (
-                <polyline
+              {/* Connected Turquoise Line rendered behind circular markers */}
+              {linePathD && (
+                <path
+                  d={linePathD}
                   fill="none"
                   stroke="#38B2AC"
                   strokeWidth="4.5"
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  points={lineSegments}
                 />
               )}
 
@@ -337,6 +363,10 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
                     ? `${activePoint.score} / ${activePoint.maxMarks} (${activePoint.pct}%)`
                     : "Absent / No submission recorded"}
                 </span>
+              ) : scoredPoints.length === 1 ? (
+                <span>
+                  Add/sync a 2nd test to see the trend line connect across exams. Hover the marker for exact marks.
+                </span>
               ) : (
                 <span>Hover or click any test marker to inspect exact marks.</span>
               )}
@@ -377,6 +407,21 @@ function Results() {
     );
   }, [publishedExams, selectedSubject]);
 
+  // On load / subject switch: read ONLY cached snapshot from localStorage (no automatic API call)
+  useEffect(() => {
+    setVisibleRowsCount(ROWS_PER_PAGE);
+    setSearchQuery("");
+    setSelectedStudentEmail(null);
+    setError("");
+    if (!selectedSubject) {
+      setGradeSheet(null);
+      return;
+    }
+    const cache = loadGradeSheetsCache();
+    const cached = findGradeSheetForSubject(cache, selectedSubject);
+    setGradeSheet(cached);
+  }, [selectedSubject]);
+
   const syncGradeSheet = useCallback(async () => {
     if (!selectedSubject) return;
     setError("");
@@ -394,16 +439,17 @@ function Results() {
           students: (selectedSubject.students || []).map((st) => ({
             rollNo: st.rollNo || "",
             name: st.name || "",
-            email: st.email || "",
+            email: (st.email || "").trim().toLowerCase(),
           })),
           exams: subjectExams.map((ex) => ({
-            formId: ex.formId || "",
+            formId: extractFormId(ex),
             title: ex.title || ex.formTitle || "Exam",
             formUrl: ex.formUrl || "",
             editUrl: ex.editUrl || "",
             totalMarks: ex.totalMarks || ex.questionCount || 1,
             questionCount: ex.questionCount || 1,
             publishedAt: ex.publishedAt || "",
+            questions: Array.isArray(ex.questions) ? ex.questions : [],
           })),
         }),
       });
@@ -416,25 +462,13 @@ function Results() {
         );
       }
       setGradeSheet(data);
-      saveGradeSheetSnapshot(selectedSubject.id, data);
+      saveGradeSheetSnapshot(selectedSubject.id, data, selectedSubject);
     } catch (err) {
       setError(err.message || "Master Grade Sheet sync failed.");
     } finally {
       setSyncing(false);
     }
   }, [selectedSubject, subjectExams]);
-
-  useEffect(() => {
-    setVisibleRowsCount(ROWS_PER_PAGE);
-    setSearchQuery("");
-    setSelectedStudentEmail(null);
-    if (selectedSubject && subjectExams.length > 0) {
-      syncGradeSheet();
-    } else {
-      setGradeSheet(null);
-      setError("");
-    }
-  }, [selectedSubject, subjectExams.length, syncGradeSheet]);
 
   const enrolledStudentsDisplay =
     gradeSheet?.summary?.enrolledStudents ??
@@ -464,7 +498,7 @@ function Results() {
     const rows = gradeSheet?.rows || [];
     let best = null;
     examsList.forEach((ex, idx) => {
-      const maxMarks = Math.max(1, Number(ex.totalMarks || 1));
+      const maxMarks = parseMaxMarks(ex.totalMarks);
       rows.forEach((row) => {
         const sc = row.scores?.[idx];
         if (sc === null || sc === undefined) return;
@@ -513,7 +547,7 @@ function Results() {
     return subjectExams.map((ex, idx) => ({
       testLabel: `Test ${idx + 1}`,
       title: ex.title || ex.formTitle || `Test ${idx + 1}`,
-      formId: ex.formId || "",
+      formId: extractFormId(ex),
       formUrl: ex.formUrl || "",
       editUrl: ex.editUrl || "",
       totalMarks: ex.totalMarks || ex.questionCount || 1,
@@ -568,8 +602,9 @@ function Results() {
             <p className="dashboard-eyebrow">Assessment Analytics</p>
             <h1>Master Grade Sheet</h1>
             <p>
-              Select a subject to sync Google Forms scores, download the Master Grade Sheet
-              Excel file, and click any student row to inspect their test-by-test trend.
+              Select a subject, click Sync Marks from Google Forms to fetch live scores,
+              download the Master Grade Sheet Excel file, and click any student row to inspect
+              their performance trend.
             </p>
           </section>
 
@@ -600,7 +635,7 @@ function Results() {
                   type="button"
                   className="btn-sync-green"
                   onClick={syncGradeSheet}
-                  disabled={!selectedSubject || syncing}
+                  disabled={!selectedSubject || syncing || subjectExams.length === 0}
                 >
                   {syncing
                     ? "Syncing Marks..."
@@ -620,6 +655,13 @@ function Results() {
               </div>
             </div>
 
+            {gradeSheet?.syncedAt && !(gradeSheet?.examErrors?.length > 0) && (
+              <div className="notice-box" style={{ marginTop: "14px" }}>
+                Live Google Forms submissions synced at{" "}
+                {new Date(gradeSheet.syncedAt).toLocaleTimeString()}.
+              </div>
+            )}
+
             {subjects.length === 0 && (
               <div className="notice-box">
                 No subjects exist yet.{" "}
@@ -634,13 +676,13 @@ function Results() {
             )}
           </section>
 
-          {/* Horizontal Colored KPI Summary Cards */}
+          {/* Compact Horizontal Colored KPI Summary Cards */}
           <section className="gradesheet-kpi-grid">
             <article className="dashboard-stat kpi-card kpi-card-indigo">
               <span className="dashboard-stat-icon" aria-hidden="true">
                 <svg
-                  width="20"
-                  height="20"
+                  width="18"
+                  height="18"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -661,8 +703,8 @@ function Results() {
             <article className="dashboard-stat kpi-card kpi-card-teal">
               <span className="dashboard-stat-icon kpi-teal-icon" aria-hidden="true">
                 <svg
-                  width="20"
-                  height="20"
+                  width="18"
+                  height="18"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -683,8 +725,8 @@ function Results() {
             <article className="dashboard-stat kpi-card kpi-card-emerald">
               <span className="dashboard-stat-icon kpi-emerald-icon" aria-hidden="true">
                 <svg
-                  width="20"
-                  height="20"
+                  width="18"
+                  height="18"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -706,8 +748,8 @@ function Results() {
             <article className="dashboard-stat kpi-card kpi-card-amber">
               <span className="dashboard-stat-icon kpi-gold-icon" aria-hidden="true">
                 <svg
-                  width="20"
-                  height="20"
+                  width="18"
+                  height="18"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -729,8 +771,8 @@ function Results() {
             <article className="dashboard-stat kpi-card kpi-card-coral">
               <span className="dashboard-stat-icon kpi-coral-icon" aria-hidden="true">
                 <svg
-                  width="20"
-                  height="20"
+                  width="18"
+                  height="18"
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -777,7 +819,23 @@ function Results() {
                 Create an exam
               </Link>
             </div>
-          ) : gradeSheet ? (
+          ) : !gradeSheet ? (
+            <div className="workflow-card" style={{ marginBottom: "26px" }}>
+              <h2>Ready to Sync {selectedSubject?.name}</h2>
+              <p className="workflow-step" style={{ marginBottom: "16px" }}>
+                Click <strong>Sync Marks from Google Forms</strong> above to fetch the latest
+                student submissions and build the Master Grade Sheet.
+              </p>
+              <button
+                type="button"
+                className="btn-sync-green"
+                onClick={syncGradeSheet}
+                disabled={!selectedSubject || syncing}
+              >
+                {syncing ? "Syncing Marks..." : "Sync Marks from Google Forms"}
+              </button>
+            </div>
+          ) : (
             <section className="workflow-card" style={{ marginBottom: "26px" }}>
               <div className="gradesheet-matrix-toolbar">
                 <div>
@@ -785,23 +843,6 @@ function Results() {
                     {selectedSubject?.name} ({selectedSubject?.courseCode}) — Master
                     Grade Sheet
                   </h2>
-                  <p className="row-click-hint">
-                    <span>Click any student row to view their test-by-test performance graph</span>
-                    <svg
-                      width="17"
-                      height="17"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.4"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <line x1="12" y1="5" x2="12" y2="19" />
-                      <polyline points="19 12 12 19 5 12" />
-                    </svg>
-                  </p>
                 </div>
 
                 <div className="gradesheet-search-box">
@@ -819,6 +860,11 @@ function Results() {
                     Showing {visibleRows.length} of {filteredRows.length}
                   </span>
                 </div>
+              </div>
+
+              <div className="row-click-hint">
+                <span aria-hidden="true">👇</span>
+                <span>Click any student row to view their test-by-test performance graph</span>
               </div>
 
               {selectedStudent && (
@@ -844,9 +890,9 @@ function Results() {
                           <th>Roll No</th>
                           <th>Student Name</th>
                           <th>Email</th>
-                          {gradeSheet.exams.map((ex) => (
-                            <th key={ex.formId || ex.testLabel}>
-                              <div>{ex.testLabel}</div>
+                          {gradeSheet.exams.map((ex, idx) => (
+                            <th key={ex.formId || ex.examKey || idx}>
+                              <div>{ex.testLabel || `Test ${idx + 1}`}</div>
                               <small>
                                 {ex.title} ({ex.totalMarks}m)
                               </small>
@@ -927,7 +973,7 @@ function Results() {
                 </>
               )}
             </section>
-          ) : null}
+          )}
 
           {/* Per-Test Summary Strip */}
           {testSummaryCards.length > 0 && (
@@ -946,7 +992,9 @@ function Results() {
                     key={ex.formId || ex.testLabel || idx}
                   >
                     <div className="test-summary-top">
-                      <span className="section-number">{ex.testLabel}</span>
+                      <span className="section-number">
+                        {ex.testLabel || `Test ${idx + 1}`}
+                      </span>
                       <span className="stat-pill">{ex.totalMarks} marks</span>
                     </div>
                     <h3>{ex.title}</h3>

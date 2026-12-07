@@ -73,7 +73,7 @@ export default function GenerateQuestions() {
 
     const [files, setFiles] = useState([]);
     const [values, setValues] = useState(initial);
-    const [title, setTitle] = useState(sessionStorage.getItem("examTitle") || "");
+    const [title, setTitle] = useState("");
     const [selectedSubjectId, setSelectedSubjectId] = useState(() => {
         const storedId = sessionStorage.getItem("examSubjectId");
         const storedName = sessionStorage.getItem("examSubject");

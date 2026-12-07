@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import WorkflowStepper from "../components/WorkflowStepper";
+import { loadPublishedGenerationIds } from "../utils/subjectsStorage";
 
 const API_URL = "http://localhost:5000";
 
@@ -124,8 +125,9 @@ export default function ReviewQuestions() {
             const response = await fetch(`${API_URL}/api/generations`);
             const data = await response.json().catch(() => ({}));
             if (response.ok && Array.isArray(data.generations)) {
+                const publishedIds = new Set(loadPublishedGenerationIds());
                 const draftSessions = data.generations.filter(
-                    (g) => g.status !== "published"
+                    (g) => g.status !== "published" && !publishedIds.has(g.generation_id)
                 );
                 setSessions(draftSessions);
                 return draftSessions;
@@ -138,9 +140,24 @@ export default function ReviewQuestions() {
         return [];
     }, []);
 
+    const clearPublishedSessionStorage = useCallback(() => {
+        sessionStorage.removeItem("generationId");
+        sessionStorage.removeItem("generatedQuestions");
+        sessionStorage.removeItem("pendingPublish");
+        sessionStorage.removeItem("examTitle");
+        sessionStorage.removeItem("generationSummary");
+    }, []);
+
     const loadGenerationSession = useCallback(async (targetId, options = {}) => {
         if (!targetId) return;
         const { showLoader = true } = options;
+        if (loadPublishedGenerationIds().includes(targetId)) {
+            clearPublishedSessionStorage();
+            setGenerationId("");
+            setQuestions([]);
+            setPublishedLockedNotice(true);
+            return;
+        }
         if (showLoader) setSwitchingSession(true);
         setError("");
         setPublishedLockedNotice(false);
@@ -156,9 +173,7 @@ export default function ReviewQuestions() {
             }
 
             if (data.status === "published") {
-                sessionStorage.removeItem("generationId");
-                sessionStorage.removeItem("generatedQuestions");
-                sessionStorage.removeItem("pendingPublish");
+                clearPublishedSessionStorage();
                 setGenerationId("");
                 setQuestions([]);
                 setPublishedLockedNotice(true);
@@ -377,11 +392,16 @@ export default function ReviewQuestions() {
 
     function continueToPublish() {
         setError("");
+        if (publishedLockedNotice || loadPublishedGenerationIds().includes(generationId)) {
+            setError("This exam has already been published and cannot be republished.");
+            return;
+        }
         if (!questions.length) {
             setError("There are no questions to publish.");
             return;
         }
         sessionStorage.setItem("generatedQuestions", JSON.stringify(questions));
+        sessionStorage.setItem("pendingPublish", "true");
         if (examTitle) sessionStorage.setItem("examTitle", examTitle);
         if (examSubject) sessionStorage.setItem("examSubject", examSubject);
         navigate("/publish-exam");
@@ -651,7 +671,11 @@ export default function ReviewQuestions() {
                                                         <div className="typo-tolerance-note">
                                                             <span className="pill pill-teal">Typo Tolerance Active</span>
                                                             <span>
-                                                                1-letter typo tolerance active during grading (words &ge; 4 characters): e.g., for <code>queue</code>, minor 1-letter typos like <code>queu</code> or <code>queues</code> are accepted automatically.
+                                                                1-letter typo tolerance is applied automatically during{" "}
+                                                                <strong>AAES Master Grade Sheet sync</strong> (Google Forms&apos; own
+                                                                preview only checks exact spelling): words &ge; 4 characters like{" "}
+                                                                <code>queue</code> accept minor typos such as{" "}
+                                                                <code>Queuee</code>, <code>queu</code>, or <code>queues</code>.
                                                             </span>
                                                         </div>
                                                     </div>
