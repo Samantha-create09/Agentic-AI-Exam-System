@@ -14,15 +14,10 @@ function buildAcademicYearOptions() {
   const now = new Date();
   const currentStart =
     now.getMonth() >= 5 ? now.getFullYear() : now.getFullYear() - 1;
-  const options = [
-    `${currentStart - 1}–${currentStart}`,
-    `${currentStart}–${currentStart + 1}`,
-    `${currentStart + 1}–${currentStart + 2}`,
-    `${currentStart + 2}–${currentStart + 3}`,
-  ];
+  const currentYear = `${currentStart}–${currentStart + 1}`;
   return {
-    defaultYear: `${currentStart}–${currentStart + 1}`,
-    options,
+    defaultYear: currentYear,
+    options: [currentYear],
   };
 }
 

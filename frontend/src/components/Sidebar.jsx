@@ -23,8 +23,9 @@ function Sidebar() {
         </div>
       </div>
 
-      <div className="nav-section">
-        <div className="nav-title">Workspace</div>
+      <div className="sidebar-nav-scroll">
+        <div className="nav-section">
+          <div className="nav-title">Workspace</div>
 
         <NavLink
           to="/dashboard"
@@ -224,6 +225,7 @@ function Sidebar() {
           </svg>
           Results
         </NavLink>
+      </div>
       </div>
 
       <div className="sidebar-footer">

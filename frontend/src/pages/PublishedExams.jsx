@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import {
   loadGradeSheetsCache,
   loadPublishedExams,
   loadSubjects,
+  saveGradeSheetSnapshot,
   savePublishedExams,
 } from "../utils/subjectsStorage";
 
+const API_URL = "http://localhost:5000";
 const EXAMS_PER_PAGE = 6;
 
 function sortExamsNewestFirst(list) {
@@ -19,6 +21,16 @@ function sortExamsNewestFirst(list) {
     }
     return String(b?.publishedAt || "").localeCompare(String(a?.publishedAt || ""));
   });
+}
+
+function extractFormId(exam) {
+  if (exam?.formId) return String(exam.formId).trim();
+  for (const key of ["editUrl", "formUrl"]) {
+    const val = String(exam?.[key] || "");
+    const match = val.match(/\/forms\/d\/(?!e\/)([a-zA-Z0-9_-]+)/);
+    if (match) return match[1];
+  }
+  return "";
 }
 
 function matchesSubject(exam, subject) {
@@ -48,20 +60,26 @@ function findMatchingSubject(exam, subjects) {
 function computeExamSubmissionStatus(exam, subject, gradeSheetsCache) {
   const enrolled = subject?.students || [];
   const snapshot = subject ? gradeSheetsCache?.[subject.id] : null;
+  const examFormId = extractFormId(exam);
 
   let testIdx = -1;
   let totalMarks = exam.totalMarks || exam.questionCount || 1;
   let isSynced = false;
 
   if (snapshot && Array.isArray(snapshot.exams)) {
-    testIdx = snapshot.exams.findIndex(
-      (ex) =>
-        (exam.formId && ex.formId && ex.formId === exam.formId) ||
-        (exam.formUrl && ex.formUrl && ex.formUrl === exam.formUrl) ||
-        (exam.title &&
-          ex.title &&
-          ex.title.trim().toLowerCase() === exam.title.trim().toLowerCase())
-    );
+    testIdx = snapshot.exams.findIndex((ex) => {
+      const snapFormId = extractFormId(ex);
+      if (examFormId && snapFormId && examFormId === snapFormId) return true;
+      if (exam.formUrl && ex.formUrl && exam.formUrl === ex.formUrl) return true;
+      if (
+        exam.title &&
+        ex.title &&
+        exam.title.trim().toLowerCase() === ex.title.trim().toLowerCase()
+      ) {
+        return true;
+      }
+      return false;
+    });
     if (testIdx !== -1 && Array.isArray(snapshot.rows)) {
       isSynced = true;
       totalMarks = snapshot.exams[testIdx]?.totalMarks || totalMarks;
@@ -74,7 +92,8 @@ function computeExamSubmissionStatus(exam, subject, gradeSheetsCache) {
   if (isSynced) {
     const rowsByEmail = new Map();
     for (const row of snapshot.rows) {
-      rowsByEmail.set((row.email || "").trim().toLowerCase(), row);
+      const emailKey = (row.email || "").trim().toLowerCase();
+      if (emailKey) rowsByEmail.set(emailKey, row);
     }
 
     for (const st of enrolled) {
@@ -135,18 +154,99 @@ function computeExamSubmissionStatus(exam, subject, gradeSheetsCache) {
 
 function PublishedExams() {
   const subjects = useMemo(() => loadSubjects(), []);
-  const gradeSheetsCache = useMemo(() => loadGradeSheetsCache(), []);
 
+  const [gradeSheetsCache, setGradeSheetsCache] = useState(() =>
+    loadGradeSheetsCache()
+  );
   const [exams, setExams] = useState([]);
   const [selectedSubjectFilter, setSelectedSubjectFilter] = useState("ALL");
   const [visibleCount, setVisibleCount] = useState(EXAMS_PER_PAGE);
   const [expandedCards, setExpandedCards] = useState({});
+  const [syncing, setSyncing] = useState(false);
+  const [syncWarnings, setSyncWarnings] = useState([]);
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
+
+  const syncAllSubjectsMarks = useCallback(
+    async (examList, subjectList) => {
+      const targetSubjects = (subjectList || []).filter((subj) =>
+        (examList || []).some((exam) => matchesSubject(exam, subj))
+      );
+      if (targetSubjects.length === 0) return;
+
+      setSyncing(true);
+      const warnings = [];
+      try {
+        for (const subj of targetSubjects) {
+          const subjExams = (examList || [])
+            .filter((exam) => matchesSubject(exam, subj))
+            .sort((a, b) =>
+              String(a.publishedAt || "").localeCompare(String(b.publishedAt || ""))
+            );
+
+          try {
+            const response = await fetch(`${API_URL}/api/results/sync-gradebook`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                subject: {
+                  id: subj.id,
+                  name: subj.name,
+                  courseCode: subj.courseCode,
+                },
+                students: (subj.students || []).map((st) => ({
+                  rollNo: st.rollNo || "",
+                  name: st.name || "",
+                  email: (st.email || "").trim().toLowerCase(),
+                })),
+                exams: subjExams.map((ex) => ({
+                  formId: extractFormId(ex),
+                  title: ex.title || ex.formTitle || "Exam",
+                  formUrl: ex.formUrl || "",
+                  editUrl: ex.editUrl || "",
+                  totalMarks: ex.totalMarks || ex.questionCount || 1,
+                  questionCount: ex.questionCount || 1,
+                  publishedAt: ex.publishedAt || "",
+                })),
+              }),
+            });
+
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+              warnings.push(
+                `${subj.name}: ${
+                  data.message || data.detail || "Could not sync Google Forms responses."
+                }`
+              );
+              continue;
+            }
+
+            saveGradeSheetSnapshot(subj.id, data);
+            if (Array.isArray(data.examErrors) && data.examErrors.length > 0) {
+              for (const errItem of data.examErrors) {
+                warnings.push(`${errItem.examTitle}: ${errItem.error}`);
+              }
+            }
+          } catch (err) {
+            warnings.push(`${subj.name}: ${err.message || "Sync failed."}`);
+          }
+        }
+
+        setGradeSheetsCache(loadGradeSheetsCache());
+        setSyncWarnings(warnings);
+        setLastSyncedAt(new Date().toISOString());
+      } finally {
+        setSyncing(false);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     const list = sortExamsNewestFirst(loadPublishedExams());
     setExams(list);
     savePublishedExams(list);
-  }, []);
+    syncAllSubjectsMarks(list, subjects);
+  }, [subjects, syncAllSubjectsMarks]);
 
   const filteredExams = useMemo(() => {
     if (selectedSubjectFilter === "ALL") return exams;
@@ -185,8 +285,8 @@ function PublishedExams() {
             <p className="dashboard-eyebrow">Exam Archive &amp; Tracking</p>
             <h1>Published exams</h1>
             <p>
-              Filter exams by subject, monitor Assigned / Done / Missing student counts, and
-              launch Google Form controls for responses or scheduling settings.
+              Filter exams by subject, sync live Google Forms submissions into Assigned / Done /
+              Missing counts, and launch Google Form controls.
             </p>
           </section>
 
@@ -211,17 +311,45 @@ function PublishedExams() {
               </label>
 
               <div className="gradebook-control-buttons">
+                <button
+                  type="button"
+                  className="btn-sync-green"
+                  onClick={() => syncAllSubjectsMarks(exams, subjects)}
+                  disabled={syncing || exams.length === 0}
+                >
+                  {syncing ? "Syncing Marks..." : "Sync Marks"}
+                </button>
                 <Link to="/results" className="secondary-button">
-                  Sync Marks in Results
+                  Open Master Grade Sheet
                 </Link>
                 <Link to="/publish-exam" className="primary-button">
                   Publish Exam (Step 4)
                 </Link>
               </div>
             </div>
+
+            {lastSyncedAt && syncWarnings.length === 0 && (
+              <div className="notice-box" style={{ marginTop: "14px" }}>
+                Live Google Forms submissions synced at{" "}
+                {new Date(lastSyncedAt).toLocaleTimeString()}.
+              </div>
+            )}
+
+            {syncWarnings.length > 0 && (
+              <div className="amber-notice-box" style={{ marginTop: "14px" }}>
+                <strong>Sync notice:</strong> {syncWarnings.join(" | ")}
+              </div>
+            )}
+
+            <div className="amber-notice-box" style={{ marginTop: "14px" }} role="status">
+              <strong>Reminder:</strong> Google Forms API does not expose &apos;Limit to 1
+              response&apos;. Click <strong>Open Form Editor</strong> →{" "}
+              <strong>Settings</strong> → <strong>Responses</strong> → turn ON{" "}
+              <strong>&apos;Limit to 1 response&apos;</strong> before sharing.
+            </div>
           </section>
 
-          <section className="dashboard-section" style={{ marginTop: 0 }}>
+          <section className="dashboard-section published-forms-section" style={{ marginTop: 0 }}>
             <div className="dashboard-section-heading">
               <div>
                 <h2>Your Google Forms</h2>
@@ -349,9 +477,9 @@ function PublishedExams() {
 
                           {!status.isSynced && (
                             <span className="sync-hint-inline">
-                              Not synced yet — click{" "}
-                              <Link to="/results">Sync Marks on Results</Link> to populate
-                              submissions.
+                              {syncing
+                                ? "Syncing live Google Forms responses..."
+                                : "Click Sync Marks above or open Results to populate submissions."}
                             </span>
                           )}
                         </div>
@@ -368,14 +496,14 @@ function PublishedExams() {
                               <>
                                 {!status.isSynced && (
                                   <div
-                                    className="amber-notice-box"
+                                    className="soft-red-notice-box"
                                     style={{ marginTop: 0, marginBottom: "14px" }}
                                   >
                                     Live response data for{" "}
                                     <strong>{matchedSubject.name}</strong> has not been synced
                                     yet. Open <Link to="/results">Results</Link> and click{" "}
-                                    <strong>Sync Marks from Google Forms</strong> to update
-                                    Done &amp; Missing students.
+                                    <strong>Sync Marks from Google Forms</strong> to update Done
+                                    &amp; Missing students.
                                   </div>
                                 )}
 
@@ -463,7 +591,7 @@ function PublishedExams() {
                                 href={`${baseEditUrl}#settings`}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="secondary-button table-action-btn"
+                                className="btn-schedule-red"
                                 title="Open Form Settings to toggle 'Accepting responses' and 'Limit to 1 response'"
                               >
                                 Schedule / Expiry Settings
@@ -473,11 +601,10 @@ function PublishedExams() {
                         </div>
 
                         {baseEditUrl && (
-                          <p className="published-note">
-                            Tip: In <strong>Schedule / Expiry Settings</strong>, you can toggle{" "}
-                            <em>&ldquo;Accepting responses&rdquo;</em> and{" "}
-                            <em>&ldquo;Limit to 1 response&rdquo;</em> directly inside Google
-                            Forms.
+                          <p className="red-tip-text">
+                            Tip: In Schedule / Expiry Settings, you can toggle &apos;Accepting
+                            responses&apos; and &apos;Limit to 1 response&apos; directly inside
+                            Google Forms.
                           </p>
                         )}
 

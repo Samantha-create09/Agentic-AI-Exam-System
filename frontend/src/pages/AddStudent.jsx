@@ -107,9 +107,9 @@ function AddStudent() {
   const hasMoreStudents = visibleStudentsCount < sortedStudents.length;
 
   const studentCounts = useMemo(() => {
-    const accepted = sortedStudents.filter((s) => s.status === "Accepted").length;
-    const pending = sortedStudents.length - accepted;
-    return { total: sortedStudents.length, accepted, pending };
+    const pending = sortedStudents.filter((s) => s.status === "Pending").length;
+    const enrolled = sortedStudents.length - pending;
+    return { total: sortedStudents.length, enrolled, pending };
   }, [sortedStudents]);
 
   function updateSubjects(next) {
@@ -158,7 +158,7 @@ function AddStudent() {
       rollNo: studentRollNo.trim(),
       name: studentName.trim() || email.split("@")[0],
       email,
-      status: "Pending",
+      status: "Enrolled",
       invitedAt: new Date().toISOString(),
     };
 
@@ -171,7 +171,7 @@ function AddStudent() {
     setStudentEmail("");
     setStudentName("");
     setStudentRollNo("");
-    setNotice(`Invitation recorded for ${email} (Pending).`);
+    setNotice(`Student ${email} enrolled successfully.`);
   }
 
   async function handleBulkImport(event) {
@@ -223,7 +223,7 @@ function AddStudent() {
         rollNo: st.rollNo || "",
         name: st.name || st.email.split("@")[0],
         email: st.email,
-        status: st.status || "Pending",
+        status: st.status || "Enrolled",
         invitedAt: st.invitedAt || nowIso,
       }));
 
@@ -364,11 +364,13 @@ function AddStudent() {
                         Total: <strong>{studentCounts.total}</strong>
                       </span>
                       <span className="pill pill-teal">
-                        Accepted: {studentCounts.accepted}
+                        Enrolled: {studentCounts.enrolled}
                       </span>
-                      <span className="pill pill-amber">
-                        Pending: {studentCounts.pending}
-                      </span>
+                      {studentCounts.pending > 0 && (
+                        <span className="pill pill-amber">
+                          Pending: {studentCounts.pending}
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>
@@ -481,7 +483,7 @@ function AddStudent() {
                       className="primary-button"
                       disabled={!selectedSubject || selectedExpired || importing || !importFile}
                     >
-                      {importing ? "Importing..." : "Import & Send Invitations"}
+                      {importing ? "Importing..." : "Import & Send Notifications"}
                     </button>
                   </form>
 
@@ -560,48 +562,53 @@ function AddStudent() {
                         </tr>
                       </thead>
                       <tbody>
-                        {visibleStudents.map((student) => (
-                          <tr key={student.id}>
-                            <td>{student.rollNo || "—"}</td>
-                            <td>
-                              <strong>{student.name || "—"}</strong>
-                            </td>
-                            <td>{student.email}</td>
-                            <td>
-                              <span
-                                className={
-                                  student.status === "Accepted"
-                                    ? "pill pill-teal"
-                                    : "pill pill-amber"
-                                }
-                              >
-                                {student.status === "Accepted"
-                                  ? "Accepted"
-                                  : "Pending"}
-                              </span>
-                            </td>
-                            <td>
-                              <div className="student-row-actions">
-                                {student.status !== "Accepted" && (
+                        {visibleStudents.map((student) => {
+                          const isPending = student.status === "Pending";
+                          const statusLabel =
+                            student.status === "Accepted"
+                              ? "Accepted"
+                              : isPending
+                                ? "Pending"
+                                : "Enrolled";
+                          return (
+                            <tr key={student.id}>
+                              <td>{student.rollNo || "—"}</td>
+                              <td>
+                                <strong>{student.name || "—"}</strong>
+                              </td>
+                              <td>{student.email}</td>
+                              <td>
+                                <span
+                                  className={
+                                    isPending ? "pill pill-amber" : "pill pill-teal"
+                                  }
+                                >
+                                  {statusLabel}
+                                </span>
+                              </td>
+                              <td>
+                                <div className="student-row-actions">
+                                  {isPending && (
+                                    <button
+                                      type="button"
+                                      className="btn-accept-soft table-action-btn"
+                                      onClick={() => handleMarkAccepted(student.id)}
+                                    >
+                                      Mark Accepted
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
-                                    className="btn-accept-soft table-action-btn"
-                                    onClick={() => handleMarkAccepted(student.id)}
+                                    className="btn-danger-solid table-action-btn"
+                                    onClick={() => handleRemoveStudent(student.id)}
                                   >
-                                    Mark Accepted
+                                    Remove
                                   </button>
-                                )}
-                                <button
-                                  type="button"
-                                  className="btn-danger-soft table-action-btn"
-                                  onClick={() => handleRemoveStudent(student.id)}
-                                >
-                                  Remove
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   )}

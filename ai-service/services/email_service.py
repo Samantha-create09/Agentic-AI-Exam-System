@@ -6,7 +6,6 @@ import smtplib
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from html import escape
-from urllib.parse import quote
 
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -178,7 +177,7 @@ def parse_student_upload(
             "rollNo": raw_roll,
             "name": raw_name or email.split("@", 1)[0],
             "email": email,
-            "status": "Pending",
+            "status": "Enrolled",
             "invitedAt": invited_at,
         })
 
@@ -191,7 +190,7 @@ def parse_student_upload(
 
 def send_student_invitations(subject_info: dict, students: list[dict]) -> dict:
     """
-    Send HTML + plain-text class invitation emails via SMTP STARTTLS.
+    Send HTML + plain-text Course Enrollment Notification emails via SMTP STARTTLS.
     Gracefully reports configuration status if SMTP credentials are not set.
     """
     if not students:
@@ -202,14 +201,13 @@ def send_student_invitations(subject_info: dict, students: list[dict]) -> dict:
             ),
             "sent": 0,
             "failed": [],
-            "message": "No new students to invite.",
+            "message": "No new students to notify.",
         }
 
     smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com").strip() or "smtp.gmail.com"
     smtp_port = int(os.getenv("SMTP_PORT", "587") or "587")
     smtp_email = os.getenv("SMTP_EMAIL", "").strip()
     smtp_password = os.getenv("SMTP_APP_PASSWORD", "").strip()
-    app_base_url = os.getenv("APP_BASE_URL", "http://localhost:5173").strip().rstrip("/")
 
     if not smtp_email or not smtp_password:
         return {
@@ -241,13 +239,9 @@ def send_student_invitations(subject_info: dict, students: list[dict]) -> dict:
             for student in students:
                 recipient = str(student.get("email") or "").strip()
                 student_name = str(student.get("name") or "Student").strip()
-                accept_url = (
-                    f"{app_base_url}/subjects?accept={quote(recipient)}"
-                    f"&subject={quote(subject_name)}"
-                )
 
                 msg = EmailMessage()
-                msg["Subject"] = f"Course Invitation: {subject_name}" + (
+                msg["Subject"] = f"Course Enrollment Notification — {subject_name}" + (
                     f" ({course_code})" if course_code else ""
                 )
                 msg["From"] = smtp_email
@@ -258,7 +252,8 @@ def send_student_invitations(subject_info: dict, students: list[dict]) -> dict:
                     f"You have been enrolled in {subject_name}"
                     + (f" ({course_meta})" if course_meta else "")
                     + " on the Agentic AI Exam System.\n\n"
-                    f"Confirm your enrollment here:\n{accept_url}\n\n"
+                    f"If you have any questions or believe you were enrolled by mistake, "
+                    f"please contact your instructor at {smtp_email}.\n\n"
                     "Regards,\nFaculty Assessment Portal"
                 )
                 msg.set_content(plain_body)
@@ -268,19 +263,16 @@ def send_student_invitations(subject_info: dict, students: list[dict]) -> dict:
                   <div style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E6F0;border-radius:12px;overflow:hidden;">
                     <div style="background:#141842;color:#FFFFFF;padding:20px 24px;">
                       <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#F5C542;font-weight:700;">Agentic AI Exam System</div>
-                      <h2 style="margin:6px 0 0;font-size:20px;color:#FFFFFF;">Course Enrollment Invitation</h2>
+                      <h2 style="margin:6px 0 0;font-size:20px;color:#FFFFFF;">Course Enrollment Notification</h2>
                     </div>
                     <div style="padding:24px;color:#141842;line-height:1.6;">
                       <p style="margin-top:0;">Hello <strong>{escape(student_name)}</strong>,</p>
-                      <p>You have been invited to join <strong>{escape(subject_name)}</strong>
+                      <p>You have been enrolled in <strong>{escape(subject_name)}</strong>
                         {f'<br><span style="color:#5B6482;font-size:14px;">{escape(course_meta)}</span>' if course_meta else ''}
                       </p>
-                      <p style="margin:24px 0;">
-                        <a href="{escape(accept_url)}" style="display:inline-block;background:#3B49DF;color:#FFFFFF;text-decoration:none;padding:11px 20px;border-radius:8px;font-weight:600;">Accept Course Invitation</a>
-                      </p>
-                      <p style="font-size:13px;color:#5B6482;margin-bottom:0;">
-                        If the button does not work, open this link:<br>
-                        <a href="{escape(accept_url)}" style="color:#3B49DF;">{escape(accept_url)}</a>
+                      <p style="margin:18px 0 0;padding:14px 16px;background:#FAFDFE;border:1px solid #E2E6F0;border-radius:8px;font-size:13.5px;color:#333B59;">
+                        If you have any questions or believe you were enrolled by mistake, please contact your instructor at
+                        <a href="mailto:{escape(smtp_email)}" style="color:#3B49DF;font-weight:600;">{escape(smtp_email)}</a>.
                       </p>
                     </div>
                   </div>
@@ -308,5 +300,153 @@ def send_student_invitations(subject_info: dict, students: list[dict]) -> dict:
         "configured": True,
         "sent": sent,
         "failed": failed,
-        "message": f"Sent {sent} invitation email(s).",
+        "message": f"Sent {sent} enrollment notification email(s).",
+    }
+
+
+def send_exam_published_emails(exam_info: dict, students: list[dict]) -> dict:
+    """
+    Email the published Google Form quiz link to all enrolled students.
+    Returns configured=False gracefully if SMTP credentials are unset.
+    """
+    clean_students = []
+    seen = set()
+    for st in students or []:
+        recipient = str(st.get("email") or "").strip().lower()
+        if not recipient or not EMAIL_REGEX.match(recipient) or recipient in seen:
+            continue
+        seen.add(recipient)
+        clean_students.append({
+            "name": str(st.get("name") or recipient.split("@", 1)[0]).strip(),
+            "email": recipient,
+        })
+
+    smtp_host = os.getenv("SMTP_HOST", "smtp.gmail.com").strip() or "smtp.gmail.com"
+    smtp_port = int(os.getenv("SMTP_PORT", "587") or "587")
+    smtp_email = os.getenv("SMTP_EMAIL", "").strip()
+    smtp_password = os.getenv("SMTP_APP_PASSWORD", "").strip()
+
+    if not clean_students:
+        return {
+            "configured": bool(smtp_email and smtp_password),
+            "sent": 0,
+            "failed": [],
+            "message": "No valid enrolled student emails to notify.",
+        }
+
+    if not smtp_email or not smtp_password:
+        return {
+            "configured": False,
+            "sent": 0,
+            "failed": [],
+            "message": (
+                "SMTP not configured. Add SMTP_EMAIL and SMTP_APP_PASSWORD to "
+                "ai-service/.env to automatically email exam links to students."
+            ),
+        }
+
+    exam_title = str(exam_info.get("title") or "Examination").strip()
+    subject_name = str(exam_info.get("subjectName") or "").strip()
+    course_code = str(exam_info.get("courseCode") or "").strip()
+    form_url = str(exam_info.get("formUrl") or "").strip()
+    question_count = int(exam_info.get("questionCount") or 0)
+    marks_per_question = int(exam_info.get("marksPerQuestion") or 1)
+    total_marks = int(exam_info.get("totalMarks") or (question_count * marks_per_question))
+
+    subject_line = subject_name
+    if subject_name and course_code:
+        subject_line = f"{subject_name} ({course_code})"
+    elif course_code:
+        subject_line = course_code
+
+    sent = 0
+    failed = []
+
+    try:
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            server.login(smtp_email, smtp_password)
+
+            for student in clean_students:
+                recipient = student["email"]
+                student_name = student["name"]
+
+                msg = EmailMessage()
+                msg["Subject"] = f"Exam Published: {exam_title}" + (
+                    f" — {subject_line}" if subject_line else ""
+                )
+                msg["From"] = smtp_email
+                msg["To"] = recipient
+
+                plain_body = (
+                    f"Hello {student_name},\n\n"
+                    f"A new exam has been published for you on the Agentic AI Exam System:\n\n"
+                    f"Exam Title: {exam_title}\n"
+                    + (f"Subject: {subject_line}\n" if subject_line else "")
+                    + f"Total Questions: {question_count}\n"
+                    f"Marks per Question: {marks_per_question}\n"
+                    f"Total Marks: {total_marks}\n\n"
+                    f"Start Exam (Google Form):\n{form_url}\n\n"
+                    f"Please sign in with your registered email address ({recipient}) when submitting.\n"
+                    f"If you face any issue accessing the exam, contact your instructor at {smtp_email}.\n\n"
+                    "Regards,\nFaculty Assessment Portal"
+                )
+                msg.set_content(plain_body)
+
+                html_body = f"""
+                <div style="font-family:Inter,Segoe UI,Arial,sans-serif;background:#F6F7FB;padding:24px;">
+                  <div style="max-width:580px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E6F0;border-radius:12px;overflow:hidden;">
+                    <div style="background:#141842;color:#FFFFFF;padding:20px 24px;">
+                      <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#F5C542;font-weight:700;">Agentic AI Exam System</div>
+                      <h2 style="margin:6px 0 0;font-size:20px;color:#FFFFFF;">{escape(exam_title)}</h2>
+                    </div>
+                    <div style="padding:24px;color:#141842;line-height:1.6;">
+                      <p style="margin-top:0;">Hello <strong>{escape(student_name)}</strong>,</p>
+                      <p>An online examination is now open for submission:</p>
+                      <div style="background:#F6F7FB;border:1px solid #E2E6F0;border-radius:10px;padding:14px 16px;margin:16px 0;font-size:14px;">
+                        {f'<div><strong>Subject:</strong> {escape(subject_line)}</div>' if subject_line else ''}
+                        <div><strong>Total Questions:</strong> {question_count}</div>
+                        <div><strong>Marks per Question:</strong> {marks_per_question}</div>
+                        <div><strong>Total Marks:</strong> {total_marks}</div>
+                      </div>
+                      <p style="margin:22px 0;">
+                        <a href="{escape(form_url)}" style="display:inline-block;background:#3B49DF;color:#FFFFFF;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:600;">Start Exam (Google Form)</a>
+                      </p>
+                      <p style="font-size:13px;color:#5B6482;">
+                        Direct link: <a href="{escape(form_url)}" style="color:#3B49DF;">{escape(form_url)}</a>
+                      </p>
+                      <p style="margin:18px 0 0;padding:12px 14px;background:#FEF6E0;border:1px solid #F1DCA1;border-radius:8px;font-size:13px;color:#7A5100;">
+                        Please sign in with your registered email address (<strong>{escape(recipient)}</strong>).
+                        If you encounter any issue, contact your instructor at
+                        <a href="mailto:{escape(smtp_email)}" style="color:#141842;font-weight:600;">{escape(smtp_email)}</a>.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                """
+                msg.add_alternative(html_body, subtype="html")
+
+                try:
+                    server.send_message(msg)
+                    sent += 1
+                except Exception as exc:
+                    failed.append({"email": recipient, "error": str(exc)})
+    except Exception as exc:
+        return {
+            "configured": True,
+            "sent": sent,
+            "failed": [
+                {"email": s["email"], "error": str(exc)}
+                for s in clean_students[sent:]
+            ],
+            "message": f"SMTP delivery error: {exc}",
+        }
+
+    return {
+        "configured": True,
+        "sent": sent,
+        "failed": failed,
+        "message": f"Exam link emailed to {sent} enrolled student(s).",
     }

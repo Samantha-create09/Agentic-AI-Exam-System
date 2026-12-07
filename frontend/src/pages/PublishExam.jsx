@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import WorkflowStepper from "../components/WorkflowStepper";
@@ -37,19 +37,32 @@ function PublishExam() {
 
   const [publishing, setPublishing] = useState(false);
   const [publishedResult, setPublishedResult] = useState(null);
+  const [emailReport, setEmailReport] = useState(null);
+  const [alreadyPublishedNotice, setAlreadyPublishedNotice] = useState(false);
   const [error, setError] = useState("");
 
-  const pendingQuestions = useMemo(
-    () => readSession("generatedQuestions", []),
-    []
+  const [generationId, setGenerationId] = useState(
+    () => sessionStorage.getItem("generationId") || ""
+  );
+  const [pendingQuestions, setPendingQuestions] = useState(() =>
+    readSession("generatedQuestions", [])
   );
   const settings = useMemo(
     () => readSession("generationSettings", {}),
     []
   );
-  const examTitle = sessionStorage.getItem("examTitle") || "Examination";
-  const examSubject = sessionStorage.getItem("examSubject") || "";
-  const examSubjectId = sessionStorage.getItem("examSubjectId") || "";
+  const examTitle = useMemo(
+    () => sessionStorage.getItem("examTitle") || "Examination",
+    []
+  );
+  const examSubject = useMemo(
+    () => sessionStorage.getItem("examSubject") || "",
+    []
+  );
+  const examSubjectId = useMemo(
+    () => sessionStorage.getItem("examSubjectId") || "",
+    []
+  );
   const subjects = useMemo(() => loadSubjects(), []);
 
   const linkedSubject = useMemo(
@@ -63,6 +76,23 @@ function PublishExam() {
       null,
     [subjects, examSubjectId, examSubject]
   );
+
+  useEffect(() => {
+    if (!generationId) return;
+    fetch(`${API_URL}/api/generation/${encodeURIComponent(generationId)}`)
+      .then((res) => res.json().catch(() => ({})))
+      .then((data) => {
+        if (data?.status === "published") {
+          sessionStorage.removeItem("pendingPublish");
+          sessionStorage.removeItem("generatedQuestions");
+          sessionStorage.removeItem("generationId");
+          setGenerationId("");
+          setPendingQuestions([]);
+          setAlreadyPublishedNotice(true);
+        }
+      })
+      .catch(() => {});
+  }, [generationId]);
 
   const marksPerQuestion = useMemo(() => {
     if (pendingQuestions.length > 0 && pendingQuestions[0]?.marks) {
@@ -82,16 +112,30 @@ function PublishExam() {
 
   async function handlePublish() {
     setError("");
+    if (publishedResult || alreadyPublishedNotice) {
+      setError("This exam has already been published and cannot be republished.");
+      return;
+    }
     if (!pendingQuestions.length) {
       setError("There are no reviewed questions ready to publish.");
       return;
     }
+
+    const enrolledStudents = (linkedSubject?.students || []).map((st) => ({
+      rollNo: st.rollNo || "",
+      name: st.name || "",
+      email: st.email || "",
+    }));
 
     setPublishing(true);
     try {
       const data = await api("/api/deploy-google-form", {
         title: examTitle,
         description: examSubject,
+        generation_id: generationId || null,
+        subject_name: linkedSubject?.name || examSubject || "",
+        course_code: linkedSubject?.courseCode || "",
+        students: enrolledStudents,
         questions: pendingQuestions.map((q) => ({
           question: q.question,
           type: q.type,
@@ -125,6 +169,9 @@ function PublishExam() {
       if (formUrl) {
         sessionStorage.setItem("publishedForm", JSON.stringify(publishedExam));
         sessionStorage.removeItem("pendingPublish");
+        sessionStorage.removeItem("generatedQuestions");
+        sessionStorage.removeItem("generationId");
+        setGenerationId("");
         const existingList = loadPublishedExams();
         const nextList = [
           publishedExam,
@@ -132,6 +179,7 @@ function PublishExam() {
         ];
         savePublishedExams(nextList);
         setPublishedResult(publishedExam);
+        setEmailReport(data.emailReport || null);
       }
     } catch (err) {
       setError(err.message);
@@ -176,7 +224,27 @@ function PublishExam() {
               </div>
             </header>
 
-            {pendingQuestions.length === 0 && !publishedResult ? (
+            {alreadyPublishedNotice && !publishedResult ? (
+              <div className="workflow-card">
+                <h2>Exam Already Published</h2>
+                <p className="workflow-step">
+                  This exam session has already been published to Google Forms and can no longer
+                  be edited or republished.
+                </p>
+                <div className="workflow-actions">
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => navigate("/generate-questions")}
+                  >
+                    Create New Exam
+                  </button>
+                  <Link to="/published-exams" className="primary-button">
+                    View Published Exams
+                  </Link>
+                </div>
+              </div>
+            ) : pendingQuestions.length === 0 && !publishedResult ? (
               <div className="workflow-card">
                 <h2>No reviewed paper loaded</h2>
                 <p className="workflow-step">
@@ -277,6 +345,35 @@ function PublishExam() {
                         </Link>
                       </div>
                     </div>
+
+                    {emailReport && emailReport.configured && emailReport.sent > 0 && (
+                      <div className="notice-box" role="status">
+                        Google Form published · Exam link emailed to {emailReport.sent}{" "}
+                        enrolled student{emailReport.sent === 1 ? "" : "s"}.
+                      </div>
+                    )}
+
+                    {emailReport && !emailReport.configured && (
+                      <div className="amber-notice-box" role="status">
+                        {emailReport.message}
+                      </div>
+                    )}
+
+                    {emailReport?.failed?.length > 0 && (
+                      <div className="amber-notice-box" role="status">
+                        {emailReport.failed.length} exam notification email(s) failed:{" "}
+                        {emailReport.failed
+                          .map((f) => `${f.email} (${f.error})`)
+                          .join("; ")}
+                      </div>
+                    )}
+
+                    {!emailReport && linkedSubject && !(linkedSubject.students || []).length && (
+                      <div className="amber-notice-box" role="status">
+                        No students are enrolled in {linkedSubject.name} yet, so no exam
+                        notification emails were sent.
+                      </div>
+                    )}
 
                     <div className="amber-notice-box" role="status">
                       <strong>Reminder:</strong> Google Forms API does not expose &apos;Limit to 1

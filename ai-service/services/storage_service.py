@@ -136,6 +136,15 @@ class StorageService:
             self._write(data)
             return record
 
+    def delete_generation(self, generation_id):
+        with self.lock:
+            data = self._read()
+            if generation_id not in data["generations"]:
+                return False
+            del data["generations"][generation_id]
+            self._write(data)
+            return True
+
     def reserve_question_retry(self, generation_id, question_id):
         with self.lock:
             data = self._read()

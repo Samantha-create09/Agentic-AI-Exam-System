@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import time
 
 import requests
@@ -972,16 +973,43 @@ class GoogleFormsService:
                 raise
 
             for item in data.get("responses", []):
+                answers = item.get("answers") or {}
+                email = str(item.get("respondentEmail") or "").strip().lower()
+
+                # Fallback: scan textAnswers if respondentEmail was omitted
+                if not email and isinstance(answers, dict):
+                    for ans in answers.values():
+                        text_answers = (ans or {}).get("textAnswers", {}).get("answers", [])
+                        for text_ans in text_answers:
+                            candidate = str((text_ans or {}).get("value") or "").strip().lower()
+                            if re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", candidate):
+                                email = candidate
+                                break
+                        if email:
+                            break
+
+                total_score = item.get("totalScore")
+                if total_score is None and isinstance(answers, dict):
+                    graded_scores = [
+                        float(ans["grade"]["score"])
+                        for ans in answers.values()
+                        if isinstance(ans, dict)
+                        and isinstance(ans.get("grade"), dict)
+                        and ans["grade"].get("score") is not None
+                    ]
+                    # A submitted response without an explicit totalScore is still a valid 0/graded submission
+                    total_score = sum(graded_scores) if graded_scores else 0
+
                 responses.append({
                     "responseId": item.get("responseId", ""),
-                    "email": str(item.get("respondentEmail") or "").strip().lower(),
-                    "totalScore": item.get("totalScore"),
+                    "email": email,
+                    "totalScore": total_score,
                     "submittedAt": (
                         item.get("lastSubmittedTime")
                         or item.get("createTime")
                         or ""
                     ),
-                    "answers": item.get("answers") or {},
+                    "answers": answers,
                 })
 
             page_token = data.get("nextPageToken")

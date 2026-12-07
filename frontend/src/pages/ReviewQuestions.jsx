@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import WorkflowStepper from "../components/WorkflowStepper";
 
@@ -97,8 +97,10 @@ export default function ReviewQuestions() {
         () => loadJson("generatedQuestions", [])
     );
     const [loading, setLoading] = useState(false);
+    const [deleting, setDeleting] = useState(false);
     const [retryingQuestion, setRetryingQuestion] = useState(null);
     const [retryingPaper, setRetryingPaper] = useState(false);
+    const [publishedLockedNotice, setPublishedLockedNotice] = useState(false);
     const [feedback, setFeedback] = useState({});
     const [paperFeedback, setPaperFeedback] = useState("");
     const [error, setError] = useState("");
@@ -122,8 +124,11 @@ export default function ReviewQuestions() {
             const response = await fetch(`${API_URL}/api/generations`);
             const data = await response.json().catch(() => ({}));
             if (response.ok && Array.isArray(data.generations)) {
-                setSessions(data.generations);
-                return data.generations;
+                const draftSessions = data.generations.filter(
+                    (g) => g.status !== "published"
+                );
+                setSessions(draftSessions);
+                return draftSessions;
             }
         } catch (err) {
             console.error("Could not load generation sessions:", err);
@@ -138,6 +143,7 @@ export default function ReviewQuestions() {
         const { showLoader = true } = options;
         if (showLoader) setSwitchingSession(true);
         setError("");
+        setPublishedLockedNotice(false);
         try {
             const response = await fetch(
                 `${API_URL}/api/generation/${encodeURIComponent(targetId)}`
@@ -147,6 +153,16 @@ export default function ReviewQuestions() {
                 throw new Error(
                     data.message || data.detail || "Could not load exam session."
                 );
+            }
+
+            if (data.status === "published") {
+                sessionStorage.removeItem("generationId");
+                sessionStorage.removeItem("generatedQuestions");
+                sessionStorage.removeItem("pendingPublish");
+                setGenerationId("");
+                setQuestions([]);
+                setPublishedLockedNotice(true);
+                return;
             }
 
             sessionStorage.setItem("generationId", targetId);
@@ -371,6 +387,54 @@ export default function ReviewQuestions() {
         navigate("/publish-exam");
     }
 
+    async function handleDeleteSession() {
+        if (!generationId) return;
+        const confirmed = window.confirm(
+            "Are you sure you want to delete this exam session? This cannot be undone."
+        );
+        if (!confirmed) return;
+
+        setDeleting(true);
+        setError("");
+        setNotice("");
+        try {
+            const response = await fetch(
+                `${API_URL}/api/generation/${encodeURIComponent(generationId)}`,
+                { method: "DELETE" }
+            );
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                throw new Error(
+                    data.message || data.detail || "Could not delete this exam session."
+                );
+            }
+
+            const remaining = sessions.filter(
+                (s) => s.generation_id !== generationId
+            );
+            setSessions(remaining);
+
+            sessionStorage.removeItem("generationId");
+            sessionStorage.removeItem("generatedQuestions");
+            sessionStorage.removeItem("pendingPublish");
+            setQuestions([]);
+            setGenerationId("");
+            setFeedback({});
+            setPaperFeedback("");
+
+            if (remaining.length > 0) {
+                const nextSession =
+                    remaining.find((item) => item.question_count > 0) || remaining[0];
+                await loadGenerationSession(nextSession.generation_id);
+                setNotice("Exam session deleted.");
+            }
+        } catch (err) {
+            setError(err.message || "Could not delete exam session.");
+        } finally {
+            setDeleting(false);
+        }
+    }
+
     return (
         <div className="app-layout">
             <Sidebar />
@@ -399,22 +463,46 @@ export default function ReviewQuestions() {
                                 </p>
                             </div>
                         </div>
-                    ) : !generationId && !loadingSessions && sessions.length === 0 ? (
+                    ) : !generationId && !loadingSessions ? (
                         <div className="workflow-page review-page">
                             <div className="workflow-card">
-                                <h2>No saved exam sessions found</h2>
-                                <p className="workflow-step">
-                                    Please upload and analyse your study material first to create an exam paper.
-                                </p>
-                                <div className="workflow-actions">
-                                    <button
-                                        type="button"
-                                        className="primary-button"
-                                        onClick={() => navigate("/generate-questions")}
-                                    >
-                                        Back to Step 1
-                                    </button>
-                                </div>
+                                {publishedLockedNotice ? (
+                                    <>
+                                        <h2>Exam Already Published</h2>
+                                        <p className="workflow-step">
+                                            This exam has already been published to Google Forms and
+                                            is locked from further editing or regenerating.
+                                        </p>
+                                        <div className="workflow-actions">
+                                            <button
+                                                type="button"
+                                                className="secondary-button"
+                                                onClick={() => navigate("/generate-questions")}
+                                            >
+                                                Create New Exam
+                                            </button>
+                                            <Link to="/published-exams" className="primary-button">
+                                                Go to Published Exams
+                                            </Link>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <>
+                                        <h2>No draft exam sessions found</h2>
+                                        <p className="workflow-step">
+                                            Please upload and analyse your study material first to create an exam paper.
+                                        </p>
+                                        <div className="workflow-actions">
+                                            <button
+                                                type="button"
+                                                className="primary-button"
+                                                onClick={() => navigate("/generate-questions")}
+                                            >
+                                                Back to Step 1
+                                            </button>
+                                        </div>
+                                    </>
+                                )}
                             </div>
                         </div>
                     ) : (
@@ -671,9 +759,17 @@ export default function ReviewQuestions() {
                                     </button>
                                     <button
                                         type="button"
+                                        className="btn-danger-solid"
+                                        onClick={handleDeleteSession}
+                                        disabled={!generationId || deleting}
+                                    >
+                                        {deleting ? "Deleting..." : "Delete Exam"}
+                                    </button>
+                                    <button
+                                        type="button"
                                         className="primary-button"
                                         onClick={continueToPublish}
-                                        disabled={!questions.length}
+                                        disabled={!questions.length || deleting}
                                     >
                                         Continue to Publish (Step 4)
                                     </button>

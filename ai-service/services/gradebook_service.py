@@ -33,9 +33,12 @@ def get_gradebook_path(subject_key: str) -> str:
 def _extract_form_id(exam: dict) -> str:
     if exam.get("formId"):
         return str(exam["formId"]).strip()
-    edit_url = str(exam.get("editUrl") or "")
-    match = re.search(r"/forms/d/([a-zA-Z0-9_-]+)", edit_url)
-    return match.group(1) if match else ""
+    for url_key in ("editUrl", "formUrl"):
+        url_val = str(exam.get(url_key) or "")
+        match = re.search(r"/forms/d/(?!e/)([a-zA-Z0-9_-]+)", url_val)
+        if match:
+            return match.group(1)
+    return ""
 
 
 def _pick_latest_submissions(responses: list[dict]) -> dict[str, dict]:
@@ -337,6 +340,18 @@ def sync_subject_gradebook(
         sum(1 for sc in r["scores"] if sc is None) for r in matrix_rows
     )
 
+    highest_single = None
+    for idx, ex in enumerate(exam_summaries):
+        max_marks = max(1, int(ex.get("totalMarks") or 1))
+        for row in matrix_rows:
+            score = row["scores"][idx] if idx < len(row["scores"]) else None
+            if score is None:
+                continue
+            pct = round((float(score) / max_marks) * 100, 1)
+            candidate = (pct, float(score), max_marks, ex.get("testLabel", ""), ex.get("title", ""), row.get("name", ""))
+            if highest_single is None or candidate[:2] > highest_single[:2]:
+                highest_single = candidate
+
     return {
         "success": True,
         "subjectKey": subject_key,
@@ -351,6 +366,14 @@ def sync_subject_gradebook(
             "overallClassAveragePct": overall_avg,
             "highestTotal": highest_total,
             "highestPct": highest_pct,
+            "highestSingleScore": (
+                int(highest_single[1]) if highest_single[1].is_integer() else highest_single[1]
+            ) if highest_single else None,
+            "highestSingleMax": highest_single[2] if highest_single else None,
+            "highestSinglePct": highest_single[0] if highest_single else None,
+            "highestSingleTestLabel": highest_single[3] if highest_single else "",
+            "highestSingleExamTitle": highest_single[4] if highest_single else "",
+            "highestSingleStudent": highest_single[5] if highest_single else "",
             "pendingSubmissions": pending_submissions,
         },
         "examErrors": exam_errors,

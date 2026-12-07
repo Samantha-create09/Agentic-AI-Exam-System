@@ -70,27 +70,40 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
 
   const trend = useMemo(() => computeStudentTrend(points), [points]);
 
-  // SVG coordinate space
-  const width = 680;
-  const height = 240;
-  const padLeft = 48;
-  const padRight = 28;
-  const padTop = 24;
-  const padBottom = 42;
+  // Textbook coordinate-grid SVG geometry
+  const width = 700;
+  const height = 290;
+  const padLeft = 60;
+  const padRight = 38;
+  const padTop = 30;
+  const padBottom = 56;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
+  const yTicks = [100, 80, 60, 40, 20, 0];
+
+  const gridCols = Math.max(points.length, 4);
+  const colStep = plotW / gridCols;
 
   const positioned = useMemo(() => {
-    const n = points.length;
     return points.map((pt, idx) => {
-      const x = n === 1 ? padLeft + plotW / 2 : padLeft + (idx / (n - 1)) * plotW;
+      const x =
+        points.length === 1
+          ? padLeft + colStep
+          : padLeft + (idx + 0.5) * (plotW / points.length);
       const y =
         pt.pct !== null
           ? padTop + plotH - (Math.min(100, Math.max(0, pt.pct)) / 100) * plotH
           : padTop + plotH;
       return { ...pt, x, y };
     });
-  }, [points, plotW, plotH]);
+  }, [points, plotW, plotH, colStep]);
+
+  const verticalGridXs = useMemo(() => {
+    if (points.length <= 1) {
+      return Array.from({ length: gridCols }, (_, i) => padLeft + (i + 1) * colStep);
+    }
+    return positioned.map((pt) => pt.x);
+  }, [points.length, gridCols, colStep, positioned]);
 
   const lineSegments = useMemo(() => {
     const scoredPts = positioned.filter((pt) => pt.pct !== null);
@@ -99,7 +112,7 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
   }, [positioned]);
 
   const activePoint = hoveredIdx !== null ? positioned[hoveredIdx] : null;
-  const yTicks = [100, 75, 50, 25, 0];
+  const angleLabels = points.length > 5;
 
   return (
     <section className="student-graph-panel" aria-label="Student Performance Graph">
@@ -139,25 +152,49 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
               role="img"
               aria-label={`Performance chart for ${student.name}`}
             >
+              <defs>
+                <marker
+                  id="textbook-arrow"
+                  viewBox="0 0 10 10"
+                  refX="8"
+                  refY="5"
+                  markerWidth="6"
+                  markerHeight="6"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#374151" />
+                </marker>
+              </defs>
+
+              {/* Square gridlines (horizontal + vertical) */}
               {yTicks.map((tick) => {
                 const y = padTop + plotH - (tick / 100) * plotH;
                 return (
-                  <g key={tick}>
+                  <g key={`h-${tick}`}>
                     <line
                       x1={padLeft}
                       y1={y}
-                      x2={width - padRight}
+                      x2={width - padRight + 8}
                       y2={y}
-                      stroke="#E2E6F0"
-                      strokeDasharray={tick === 0 ? undefined : "4 4"}
+                      stroke="#CBD5E1"
                       strokeWidth="1"
                     />
+                    {/* Short Y-axis tick mark */}
+                    <line
+                      x1={padLeft - 6}
+                      y1={y}
+                      x2={padLeft}
+                      y2={y}
+                      stroke="#374151"
+                      strokeWidth="2"
+                    />
                     <text
-                      x={padLeft - 10}
+                      x={padLeft - 11}
                       y={y + 4}
                       textAnchor="end"
-                      fill="#5B6482"
-                      fontSize="11"
+                      fill="#374151"
+                      fontSize="11.5"
+                      fontWeight="600"
                       fontFamily="Inter, sans-serif"
                     >
                       {tick}%
@@ -166,20 +203,65 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
                 );
               })}
 
+              {verticalGridXs.map((gx, idx) => (
+                <g key={`v-${idx}`}>
+                  <line
+                    x1={gx}
+                    y1={padTop - 8}
+                    x2={gx}
+                    y2={padTop + plotH}
+                    stroke="#CBD5E1"
+                    strokeWidth="1"
+                  />
+                  {/* Short X-axis tick mark */}
+                  <line
+                    x1={gx}
+                    y1={padTop + plotH}
+                    x2={gx}
+                    y2={padTop + plotH + 6}
+                    stroke="#374151"
+                    strokeWidth="2"
+                  />
+                </g>
+              ))}
+
+              {/* Thick dark charcoal Y-axis (upward arrow) & X-axis (rightward arrow) */}
+              <line
+                x1={padLeft}
+                y1={padTop + plotH}
+                x2={padLeft}
+                y2={padTop - 16}
+                stroke="#374151"
+                strokeWidth="3"
+                markerEnd="url(#textbook-arrow)"
+              />
+              <line
+                x1={padLeft}
+                y1={padTop + plotH}
+                x2={width - padRight + 22}
+                y2={padTop + plotH}
+                stroke="#374151"
+                strokeWidth="3"
+                markerEnd="url(#textbook-arrow)"
+              />
+
+              {/* Connected Turquoise Line */}
               {lineSegments && (
                 <polyline
                   fill="none"
-                  stroke="#3B49DF"
-                  strokeWidth="2.75"
+                  stroke="#38B2AC"
+                  strokeWidth="4.5"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   points={lineSegments}
                 />
               )}
 
+              {/* Prominent Hollow Circular Data Markers & X-axis Labels */}
               {positioned.map((pt) => {
                 const isAbsent = pt.pct === null;
                 const isActive = hoveredIdx === pt.index;
+                const labelY = padTop + plotH + 22;
                 return (
                   <g
                     key={pt.index}
@@ -191,7 +273,7 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
                     <circle
                       cx={pt.x}
                       cy={pt.y}
-                      r={14}
+                      r={15}
                       fill="transparent"
                       style={{ cursor: "pointer" }}
                     />
@@ -199,29 +281,32 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
                       <circle
                         cx={pt.x}
                         cy={pt.y}
-                        r={isActive ? 7 : 5.5}
-                        fill="#FDECEC"
+                        r={isActive ? 7.5 : 6}
+                        fill="#FEF2F2"
                         stroke="#B42318"
-                        strokeWidth="2"
-                        strokeDasharray="2 2"
+                        strokeWidth="2.75"
+                        strokeDasharray="3 2"
                       />
                     ) : (
                       <circle
                         cx={pt.x}
                         cy={pt.y}
-                        r={isActive ? 7.5 : 5.5}
-                        fill="#3B49DF"
-                        stroke="#FFFFFF"
-                        strokeWidth="2"
+                        r={isActive ? 8 : 6.5}
+                        fill="#FFFFFF"
+                        stroke="#38B2AC"
+                        strokeWidth="3.5"
                       />
                     )}
                     <text
                       x={pt.x}
-                      y={height - 14}
-                      textAnchor="middle"
-                      fill="#333B59"
-                      fontSize="11.5"
-                      fontWeight={isActive ? "700" : "500"}
+                      y={labelY}
+                      textAnchor={angleLabels ? "end" : "middle"}
+                      transform={
+                        angleLabels ? `rotate(-25 ${pt.x} ${labelY})` : undefined
+                      }
+                      fill="#141842"
+                      fontSize="12"
+                      fontWeight={isActive ? "700" : "600"}
                       fontFamily="Inter, sans-serif"
                     >
                       {pt.label}
@@ -235,8 +320,8 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
           <div className="student-graph-footer">
             <div className="student-graph-legend">
               <span className="legend-item">
-                <span className="legend-dot dot-cobalt" />
-                Scored Test
+                <span className="legend-dot dot-turquoise" />
+                Scored Test (% Marks)
               </span>
               <span className="legend-item">
                 <span className="legend-dot dot-coral" />
@@ -361,26 +446,45 @@ function Results() {
       ? `${gradeSheet.summary.overallClassAveragePct}%`
       : "—";
 
+  // Highest Score achieved in any single individual exam
   const highestScoreInfo = useMemo(() => {
-    const maxPossible = gradeSheet?.summary?.maxPossibleTotal;
-    const highestTotal = gradeSheet?.summary?.highestTotal;
-    const highestPct = gradeSheet?.summary?.highestPct;
-    if (highestTotal != null && maxPossible) {
+    const s = gradeSheet?.summary;
+    if (s?.highestSingleScore != null && s?.highestSingleMax) {
+      const pctText = s.highestSinglePct != null ? ` (${s.highestSinglePct}%)` : "";
+      const meta = [s.highestSingleTestLabel, s.highestSingleStudent]
+        .filter(Boolean)
+        .join(" · ");
       return {
-        value: `${highestTotal} / ${maxPossible}`,
-        sub: highestPct != null ? `${highestPct}% top score` : "",
+        value: `${s.highestSingleScore} / ${s.highestSingleMax}${pctText}`,
+        sub: meta || "Highest single-exam score",
       };
     }
+
+    const examsList = gradeSheet?.exams || [];
     const rows = gradeSheet?.rows || [];
-    const scored = rows.filter((r) => r.total !== null);
-    if (scored.length === 0) return { value: "—", sub: "No submissions yet" };
-    const top = scored.reduce(
-      (best, cur) => (cur.total > best.total ? cur : best),
-      scored[0]
-    );
+    let best = null;
+    examsList.forEach((ex, idx) => {
+      const maxMarks = Math.max(1, Number(ex.totalMarks || 1));
+      rows.forEach((row) => {
+        const sc = row.scores?.[idx];
+        if (sc === null || sc === undefined) return;
+        const pct = Math.round((Number(sc) / maxMarks) * 1000) / 10;
+        if (!best || pct > best.pct || (pct === best.pct && sc > best.score)) {
+          best = {
+            score: sc,
+            maxMarks,
+            pct,
+            testLabel: ex.testLabel || `Test ${idx + 1}`,
+            studentName: row.name,
+          };
+        }
+      });
+    });
+
+    if (!best) return { value: "—", sub: "No submissions yet" };
     return {
-      value: maxPossible ? `${top.total} / ${maxPossible}` : String(top.total),
-      sub: top.percentage != null ? `${top.percentage}% (${top.name})` : top.name,
+      value: `${best.score} / ${best.maxMarks} (${best.pct}%)`,
+      sub: [best.testLabel, best.studentName].filter(Boolean).join(" · "),
     };
   }, [gradeSheet]);
 
@@ -469,8 +573,8 @@ function Results() {
             </p>
           </section>
 
-          {/* Clean top controls: Subject selector + Sync + primary Download */}
-          <section className="workflow-card" style={{ marginBottom: "24px" }}>
+          {/* Top controls: Subject selector + Green Sync + Download */}
+          <section className="workflow-card" style={{ marginBottom: "22px" }}>
             <div className="gradebook-controls">
               <label style={{ flex: "1 1 280px" }}>
                 Select Subject
@@ -494,7 +598,7 @@ function Results() {
               <div className="gradebook-control-buttons">
                 <button
                   type="button"
-                  className="secondary-button"
+                  className="btn-sync-green"
                   onClick={syncGradeSheet}
                   disabled={!selectedSubject || syncing}
                 >
@@ -530,6 +634,122 @@ function Results() {
             )}
           </section>
 
+          {/* Horizontal Colored KPI Summary Cards */}
+          <section className="gradesheet-kpi-grid">
+            <article className="dashboard-stat kpi-card kpi-card-indigo">
+              <span className="dashboard-stat-icon" aria-hidden="true">
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                </svg>
+              </span>
+              <div>
+                <p>Enrolled Students</p>
+                <h2>{enrolledStudentsDisplay}</h2>
+              </div>
+            </article>
+
+            <article className="dashboard-stat kpi-card kpi-card-teal">
+              <span className="dashboard-stat-icon kpi-teal-icon" aria-hidden="true">
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <polyline points="14 2 14 8 20 8" />
+                </svg>
+              </span>
+              <div>
+                <p>Tests Conducted</p>
+                <h2>{testsConductedDisplay}</h2>
+              </div>
+            </article>
+
+            <article className="dashboard-stat kpi-card kpi-card-emerald">
+              <span className="dashboard-stat-icon kpi-emerald-icon" aria-hidden="true">
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" />
+                  <polyline points="16 7 22 7 22 13" />
+                </svg>
+              </span>
+              <div>
+                <p>Overall Class Average %</p>
+                <h2>{classAverageDisplay}</h2>
+                <small>Last synced: {lastSyncedDisplay}</small>
+              </div>
+            </article>
+
+            <article className="dashboard-stat kpi-card kpi-card-amber">
+              <span className="dashboard-stat-icon kpi-gold-icon" aria-hidden="true">
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="12" cy="8" r="6" />
+                  <path d="M15.477 12.89L17 22l-5-3-5 3 1.523-9.11" />
+                </svg>
+              </span>
+              <div>
+                <p>Highest Score</p>
+                <h2>{highestScoreInfo.value}</h2>
+                {highestScoreInfo.sub && <small>{highestScoreInfo.sub}</small>}
+              </div>
+            </article>
+
+            <article className="dashboard-stat kpi-card kpi-card-coral">
+              <span className="dashboard-stat-icon kpi-coral-icon" aria-hidden="true">
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <circle cx="12" cy="12" r="10" />
+                  <polyline points="12 6 12 12 16 14" />
+                </svg>
+              </span>
+              <div>
+                <p>Pending / Absent</p>
+                <h2>{pendingSubmissionsDisplay}</h2>
+                <small>Missing submissions</small>
+              </div>
+            </article>
+          </section>
+
           {error && (
             <div className="error-box" role="alert" style={{ marginBottom: "20px" }}>
               {error}
@@ -545,7 +765,7 @@ function Results() {
             </div>
           )}
 
-          {/* Immediately followed by the interactive Master Grade Sheet table */}
+          {/* Master Grade Sheet Table + Interactive Textbook Line Graph */}
           {selectedSubject && subjectExams.length === 0 ? (
             <div className="dashboard-empty" style={{ marginBottom: "26px" }}>
               <h3>No published exams linked to {selectedSubject.name}</h3>
@@ -565,8 +785,22 @@ function Results() {
                     {selectedSubject?.name} ({selectedSubject?.courseCode}) — Master
                     Grade Sheet
                   </h2>
-                  <p className="workflow-step">
-                    Click any student row to view their test-by-test performance graph.
+                  <p className="row-click-hint">
+                    <span>Click any student row to view their test-by-test performance graph</span>
+                    <svg
+                      width="17"
+                      height="17"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <line x1="12" y1="5" x2="12" y2="19" />
+                      <polyline points="19 12 12 19 5 12" />
+                    </svg>
                   </p>
                 </div>
 
@@ -695,122 +929,6 @@ function Results() {
             </section>
           ) : null}
 
-          {/* 5 KPI Summary Cards */}
-          <section className="gradesheet-kpi-grid">
-            <article className="dashboard-stat">
-              <span className="dashboard-stat-icon" aria-hidden="true">
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                  <circle cx="9" cy="7" r="4" />
-                </svg>
-              </span>
-              <div>
-                <p>Enrolled Students</p>
-                <h2>{enrolledStudentsDisplay}</h2>
-              </div>
-            </article>
-
-            <article className="dashboard-stat">
-              <span className="dashboard-stat-icon" aria-hidden="true">
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                  <polyline points="14 2 14 8 20 8" />
-                </svg>
-              </span>
-              <div>
-                <p>Tests Conducted</p>
-                <h2>{testsConductedDisplay}</h2>
-              </div>
-            </article>
-
-            <article className="dashboard-stat">
-              <span className="dashboard-stat-icon" aria-hidden="true">
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" />
-                  <polyline points="16 7 22 7 22 13" />
-                </svg>
-              </span>
-              <div>
-                <p>Overall Class Average %</p>
-                <h2>{classAverageDisplay}</h2>
-                <small>Last synced: {lastSyncedDisplay}</small>
-              </div>
-            </article>
-
-            <article className="dashboard-stat">
-              <span className="dashboard-stat-icon kpi-gold-icon" aria-hidden="true">
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <circle cx="12" cy="8" r="6" />
-                  <path d="M15.477 12.89L17 22l-5-3-5 3 1.523-9.11" />
-                </svg>
-              </span>
-              <div>
-                <p>Highest Score</p>
-                <h2>{highestScoreInfo.value}</h2>
-                {highestScoreInfo.sub && <small>{highestScoreInfo.sub}</small>}
-              </div>
-            </article>
-
-            <article className="dashboard-stat">
-              <span className="dashboard-stat-icon kpi-amber-icon" aria-hidden="true">
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <circle cx="12" cy="12" r="10" />
-                  <polyline points="12 6 12 12 16 14" />
-                </svg>
-              </span>
-              <div>
-                <p>Pending / Absent</p>
-                <h2>{pendingSubmissionsDisplay}</h2>
-                <small>Missing test submissions</small>
-              </div>
-            </article>
-          </section>
-
           {/* Per-Test Summary Strip */}
           {testSummaryCards.length > 0 && (
             <section className="dashboard-section" style={{ marginTop: 0 }}>
@@ -845,7 +963,7 @@ function Results() {
                         </strong>
                       </div>
                       <div>
-                        <span>Average</span>
+                        <span>Average marks:</span>
                         <strong>
                           {ex.average != null ? `${ex.average} / ${ex.totalMarks}` : "—"}
                         </strong>

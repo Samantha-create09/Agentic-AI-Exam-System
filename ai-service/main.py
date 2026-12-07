@@ -25,6 +25,7 @@ from services.google_forms_service import GoogleFormsService
 from services.email_service import (
     generate_student_template_bytes,
     parse_student_upload,
+    send_exam_published_emails,
     send_student_invitations,
 )
 from services.gradebook_service import (
@@ -169,6 +170,10 @@ class GoogleFormRequest(BaseModel):
     title: str
     description: str = ""
     questions: list[QuestionModel]
+    generation_id: str | None = None
+    subject_name: str = ""
+    course_code: str = ""
+    students: list[dict] = Field(default_factory=list)
 
 
 class GradebookSyncRequest(BaseModel):
@@ -627,6 +632,11 @@ def generate_questions(request: GenerateRequest):
 @app.post("/api/retry-question")
 def retry_question(request: QuestionRetryRequest):
     record = _get_record(request.generation_id)
+    if record.get("status") == "published":
+        raise HTTPException(
+            409,
+            "This exam has already been published and can no longer be edited or republished.",
+        )
     questions = record.get("questions", [])
     index = next(
         (i for i, q in enumerate(questions)
@@ -743,6 +753,11 @@ def retry_question(request: QuestionRetryRequest):
 @app.post("/api/retry-paper")
 def retry_paper(request: PaperRetryRequest):
     record = _get_record(request.generation_id)
+    if record.get("status") == "published":
+        raise HTTPException(
+            409,
+            "This exam has already been published and can no longer be edited or republished.",
+        )
     settings = record.get("settings", {})
     if not settings:
         raise HTTPException(409, "Generation settings are missing.")
@@ -839,6 +854,14 @@ def deploy_google_form(request: GoogleFormRequest):
         if not request.questions:
             raise HTTPException(400, "At least one question is required.")
 
+        if request.generation_id:
+            existing_record = storage_service.get_generation(request.generation_id)
+            if existing_record and existing_record.get("status") == "published":
+                raise HTTPException(
+                    409,
+                    "This exam has already been published and can no longer be edited or republished.",
+                )
+
         questions = [q.model_dump() for q in request.questions]
         for q in questions:
             q["marks"] = 2 if q.get("marks") == 2 else 1
@@ -849,10 +872,40 @@ def deploy_google_form(request: GoogleFormRequest):
             questions=questions,
             description=request.description
         )
+
+        if request.generation_id:
+            storage_service.update_generation(
+                request.generation_id,
+                {
+                    "status": "published",
+                    "published_form_url": result.get("formUrl", ""),
+                    "published_form_id": result.get("formId", ""),
+                    "published_at": storage_service.now(),
+                },
+            )
+
+        marks_per_question = questions[0].get("marks", 1) if questions else 1
+        total_marks = sum(int(q.get("marks", 1)) for q in questions)
+        email_report = None
+        if request.students:
+            email_report = send_exam_published_emails(
+                {
+                    "title": result.get("title") or request.title.strip(),
+                    "subjectName": request.subject_name.strip() or request.description.strip(),
+                    "courseCode": request.course_code.strip(),
+                    "formUrl": result.get("formUrl") or "",
+                    "questionCount": len(questions),
+                    "marksPerQuestion": marks_per_question,
+                    "totalMarks": total_marks,
+                },
+                request.students,
+            )
+
         return {
             "success": True,
             "message": "Google Form quiz created successfully.",
-            "form": result
+            "form": result,
+            "emailReport": email_report,
         }
     except HTTPException:
         raise
@@ -901,6 +954,18 @@ def get_generation_status(generation_id: str):
         "individual_retry_total": record.get("individual_retry_total", 0),
         "paper_retry_count": record.get("paper_retry_count", 0),
         "status": record.get("status")
+    }
+
+
+@app.delete("/api/generation/{generation_id}")
+def delete_generation(generation_id: str):
+    deleted = storage_service.delete_generation(generation_id)
+    if not deleted:
+        raise HTTPException(404, "Generation session not found.")
+    return {
+        "success": True,
+        "generation_id": generation_id,
+        "message": "Exam session deleted.",
     }
 
 

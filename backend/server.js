@@ -290,6 +290,18 @@ app.get("/api/generation/:generationId", async (req, res) => {
     }
 });
 
+app.delete("/api/generation/:generationId", async (req, res) => {
+    try {
+        const response = await axios.delete(
+            `${AI_URL}/api/generation/${encodeURIComponent(req.params.generationId)}`,
+            { timeout: 15000 }
+        );
+        res.status(response.status).json(response.data);
+    } catch (error) {
+        sendUpstreamError(res, error, "Could not delete the saved exam session.");
+    }
+});
+
 // FEATURE 1: Student Excel template & bulk import proxies.
 app.get("/api/subjects/student-template", async (req, res) => {
     try {
