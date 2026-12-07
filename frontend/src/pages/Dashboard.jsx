@@ -4,6 +4,8 @@ import Sidebar from "../components/Sidebar";
 import {
   loadGradeSheetsCache,
   loadPublishedExams,
+  loadTeacherName,
+  saveTeacherName,
 } from "../utils/subjectsStorage";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -21,6 +23,18 @@ function getMondayIndex(dateString) {
   if (!dateString) return null;
   const parsed = new Date(dateString);
   if (Number.isNaN(parsed.getTime())) return null;
+  function startEditingName() {
+    setNameDraft(teacherName || "");
+    setEditingName(true);
+  }
+
+  function handleSaveTeacherName(event) {
+    event.preventDefault();
+    const saved = saveTeacherName(nameDraft);
+    setTeacherName(saved);
+    setEditingName(false);
+  }
+
   return (parsed.getDay() + 6) % 7;
 }
 
@@ -102,6 +116,9 @@ function Dashboard() {
   const [gradeSheetsCache, setGradeSheetsCache] = useState({});
   const [questionsCount, setQuestionsCount] = useState(0);
   const [hoveredDay, setHoveredDay] = useState(null);
+  const [teacherName, setTeacherName] = useState(() => loadTeacherName());
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
 
   useEffect(() => {
     const exams = loadPublishedExams();
@@ -128,6 +145,18 @@ function Dashboard() {
     return [top, mid, 0];
   }, [weeklyChart.maxBarValue]);
 
+  function startEditingName() {
+    setNameDraft(teacherName || "");
+    setEditingName(true);
+  }
+
+  function handleSaveTeacherName(event) {
+    event.preventDefault();
+    const saved = saveTeacherName(nameDraft);
+    setTeacherName(saved);
+    setEditingName(false);
+  }
+
   return (
     <div className="app-layout">
       <Sidebar />
@@ -145,7 +174,54 @@ function Dashboard() {
         <div className="content dashboard-home">
           <section className="page-heading">
             <p className="dashboard-eyebrow">Agentic AI Exam System</p>
-            <h1>Welcome back, Teacher</h1>
+            <div className="dashboard-greeting-row">
+              <h1>Welcome back, {teacherName || "Professor"}!</h1>
+              {!editingName && (
+                <button
+                  type="button"
+                  className="edit-name-btn"
+                  onClick={startEditingName}
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 20h9" />
+                    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                  </svg>
+                  Edit name
+                </button>
+              )}
+            </div>
+
+            {editingName && (
+              <form className="edit-name-inline-form" onSubmit={handleSaveTeacherName}>
+                <input
+                  type="text"
+                  placeholder="Enter your display name (e.g. Prof. Elena Vance)"
+                  value={nameDraft}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  autoFocus
+                />
+                <button type="submit" className="primary-button table-action-btn">
+                  Save
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button table-action-btn"
+                  onClick={() => setEditingName(false)}
+                >
+                  Cancel
+                </button>
+              </form>
+            )}
             <p>
               Set up classes, generate balanced question papers from study material,
               publish Google Forms quizzes, and monitor assessment results.
@@ -467,7 +543,19 @@ function Dashboard() {
                         (bucket.studentResponses / weeklyChart.maxBarValue) * 100;
                       const isHovered = hoveredDay === bucket.day;
 
-                      return (
+                      function startEditingName() {
+    setNameDraft(teacherName || "");
+    setEditingName(true);
+  }
+
+  function handleSaveTeacherName(event) {
+    event.preventDefault();
+    const saved = saveTeacherName(nameDraft);
+    setTeacherName(saved);
+    setEditingName(false);
+  }
+
+  return (
                         <div
                           key={bucket.day}
                           className={`weekly-day-col${isPeak ? " is-peak" : ""}`}

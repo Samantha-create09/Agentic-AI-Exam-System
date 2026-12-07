@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import BrandMark from "../components/BrandMark";
+import {
+  deriveTeacherNameFromEmail,
+  loadTeacherName,
+  saveTeacherName,
+} from "../utils/subjectsStorage";
 
 const OMR_ROWS = [
   { q: "01", marked: 1 },
@@ -21,6 +26,17 @@ function Login() {
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (mode === "create") {
+      const cleanName = fullName.trim() || deriveTeacherNameFromEmail(email);
+      if (cleanName) {
+        saveTeacherName(cleanName);
+      }
+    } else if (!loadTeacherName()) {
+      const derived = deriveTeacherNameFromEmail(email);
+      if (derived) {
+        saveTeacherName(derived);
+      }
+    }
     navigate("/dashboard");
   };
 

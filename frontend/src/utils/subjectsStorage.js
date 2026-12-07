@@ -1,6 +1,35 @@
 export const SUBJECTS_STORAGE_KEY = "aaes_subjects_v1";
 export const PUBLISHED_EXAMS_STORAGE_KEY = "aaes_published_exams_v1";
 export const GRADE_SHEETS_CACHE_KEY = "aaes_grade_sheets_v1";
+export const TEACHER_NAME_KEY = "aaes_teacher_name";
+
+export function loadTeacherName() {
+  try {
+    return (localStorage.getItem(TEACHER_NAME_KEY) || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+export function saveTeacherName(name) {
+  const clean = String(name || "").trim();
+  if (clean) {
+    localStorage.setItem(TEACHER_NAME_KEY, clean);
+  } else {
+    localStorage.removeItem(TEACHER_NAME_KEY);
+  }
+  return clean;
+}
+
+export function deriveTeacherNameFromEmail(email) {
+  const prefix = String(email || "").split("@")[0].trim();
+  if (!prefix) return "";
+  return prefix
+    .split(/[._-]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(" ");
+}
 
 export function loadSubjects() {
   try {
@@ -99,12 +128,24 @@ export function saveGradeSheetSnapshot(subjectId, gradeSheet) {
     summary: gradeSheet.summary || {},
     exams: (gradeSheet.exams || []).map((ex) => ({
       formId: ex.formId || "",
+      formUrl: ex.formUrl || "",
+      editUrl: ex.editUrl || "",
       title: ex.title || "",
+      totalMarks: ex.totalMarks || 1,
       publishedAt: ex.publishedAt || "",
       submissionsCount: ex.submissionsCount || 0,
       responseTimestamps: Array.isArray(ex.responseTimestamps)
         ? ex.responseTimestamps
         : [],
+    })),
+    rows: (gradeSheet.rows || []).map((row) => ({
+      rollNo: row.rollNo || "",
+      name: row.name || "",
+      email: row.email || "",
+      unlisted: Boolean(row.unlisted),
+      scores: Array.isArray(row.scores) ? row.scores : [],
+      total: row.total ?? null,
+      percentage: row.percentage ?? null,
     })),
   };
   localStorage.setItem(GRADE_SHEETS_CACHE_KEY, JSON.stringify(current));

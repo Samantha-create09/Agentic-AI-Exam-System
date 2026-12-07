@@ -10,13 +10,21 @@ import {
 
 const SUBJECTS_PER_PAGE = 6;
 
-const INITIAL_SUBJECT_FORM = {
-  name: "",
-  courseCode: "",
-  degree: "",
-  academicYear: "2026–2027",
-  expiryDate: "",
-};
+function buildAcademicYearOptions() {
+  const now = new Date();
+  const currentStart =
+    now.getMonth() >= 5 ? now.getFullYear() : now.getFullYear() - 1;
+  const options = [
+    `${currentStart - 1}–${currentStart}`,
+    `${currentStart}–${currentStart + 1}`,
+    `${currentStart + 1}–${currentStart + 2}`,
+    `${currentStart + 2}–${currentStart + 3}`,
+  ];
+  return {
+    defaultYear: `${currentStart}–${currentStart + 1}`,
+    options,
+  };
+}
 
 function sortSubjectsNewestFirst(list) {
   return [...(list || [])].sort((a, b) => {
@@ -31,10 +39,27 @@ function sortSubjectsNewestFirst(list) {
 
 function AddSubject() {
   const location = useLocation();
+  const { defaultYear, options: baseAcademicYearOptions } = useMemo(
+    () => buildAcademicYearOptions(),
+    []
+  );
+
+  const initialSubjectForm = useMemo(
+    () => ({
+      name: "",
+      courseCode: "",
+      degree: "",
+      academicYear: defaultYear,
+      expiryDate: "",
+    }),
+    [defaultYear]
+  );
+
   const [subjects, setSubjects] = useState(() =>
     sortSubjectsNewestFirst(loadSubjects())
   );
-  const [subjectForm, setSubjectForm] = useState(INITIAL_SUBJECT_FORM);
+  const [subjectForm, setSubjectForm] = useState(initialSubjectForm);
+  const [editingSubjectId, setEditingSubjectId] = useState(null);
   const [visibleCount, setVisibleCount] = useState(SUBJECTS_PER_PAGE);
   const [subjectError, setSubjectError] = useState("");
   const [notice, setNotice] = useState("");
@@ -80,13 +105,42 @@ function AddSubject() {
 
   const hasMoreSubjects = visibleCount < sortedSubjects.length;
 
+  const academicYearOptions = useMemo(() => {
+    if (
+      subjectForm.academicYear &&
+      !baseAcademicYearOptions.includes(subjectForm.academicYear)
+    ) {
+      return [subjectForm.academicYear, ...baseAcademicYearOptions];
+    }
+    return baseAcademicYearOptions;
+  }, [baseAcademicYearOptions, subjectForm.academicYear]);
+
   function persistSubjects(next) {
     const sorted = sortSubjectsNewestFirst(next);
     setSubjects(sorted);
     saveSubjects(sorted);
   }
 
-  function handleAddSubject(event) {
+  function handleCancelEdit() {
+    setEditingSubjectId(null);
+    setSubjectForm(initialSubjectForm);
+    setSubjectError("");
+  }
+
+  function handleStartEdit(subject) {
+    setSubjectError("");
+    setNotice("");
+    setEditingSubjectId(subject.id);
+    setSubjectForm({
+      name: subject.name || "",
+      courseCode: subject.courseCode || "",
+      degree: subject.degree || "",
+      academicYear: subject.academicYear || defaultYear,
+      expiryDate: subject.expiryDate || "",
+    });
+  }
+
+  function handleSubmitSubject(event) {
     event.preventDefault();
     setSubjectError("");
     setNotice("");
@@ -105,11 +159,33 @@ function AddSubject() {
     if (
       subjects.some(
         (s) =>
+          s.id !== editingSubjectId &&
           s.name.trim().toLowerCase() === name.toLowerCase() &&
           s.courseCode.trim().toLowerCase() === courseCode.toLowerCase()
       )
     ) {
       setSubjectError("A subject with this name and course code already exists.");
+      return;
+    }
+
+    if (editingSubjectId) {
+      const next = subjects.map((subj) =>
+        subj.id === editingSubjectId
+          ? {
+              ...subj,
+              name,
+              courseCode,
+              degree,
+              academicYear,
+              expiryDate,
+              updatedAt: new Date().toISOString(),
+            }
+          : subj
+      );
+      persistSubjects(next);
+      setEditingSubjectId(null);
+      setSubjectForm(initialSubjectForm);
+      setNotice(`Subject "${name}" updated.`);
       return;
     }
 
@@ -125,7 +201,7 @@ function AddSubject() {
     };
 
     persistSubjects([created, ...subjects]);
-    setSubjectForm(INITIAL_SUBJECT_FORM);
+    setSubjectForm(initialSubjectForm);
     setVisibleCount((count) => Math.max(SUBJECTS_PER_PAGE, count));
     setNotice(`Subject "${name}" added.`);
   }
@@ -137,6 +213,10 @@ function AddSubject() {
       "Are you sure you want to delete this subject and its enrolled students?"
     );
     if (!confirmed) return;
+
+    if (editingSubjectId === subjectId) {
+      handleCancelEdit();
+    }
 
     const target = subjects.find((s) => s.id === subjectId);
     const next = subjects.filter((s) => s.id !== subjectId);
@@ -165,8 +245,8 @@ function AddSubject() {
             <p className="dashboard-eyebrow">Class Management</p>
             <h1>Subjects</h1>
             <p>
-              Register courses with degree details and expiry dates, or remove outdated subjects
-              before enrolling students.
+              Register courses with degree details and expiry dates, edit existing courses, or
+              remove outdated subjects before enrolling students.
             </p>
           </section>
 
@@ -180,10 +260,10 @@ function AddSubject() {
             <section className="workflow-card subject-panel-card">
               <div className="section-title-row">
                 <span className="section-number">01</span>
-                <h2>Add a New Subject</h2>
+                <h2>{editingSubjectId ? "Edit Subject" : "Add a New Subject"}</h2>
               </div>
 
-              <form onSubmit={handleAddSubject} className="subject-panel-form">
+              <form onSubmit={handleSubmitSubject} className="subject-panel-form">
                 <div className="form-grid">
                   <label>
                     Subject Name
@@ -223,8 +303,7 @@ function AddSubject() {
 
                   <label>
                     Academic Year
-                    <input
-                      placeholder="e.g. 2026–2027"
+                    <select
                       value={subjectForm.academicYear}
                       onChange={(e) =>
                         setSubjectForm((c) => ({
@@ -233,7 +312,13 @@ function AddSubject() {
                         }))
                       }
                       required
-                    />
+                    >
+                      {academicYearOptions.map((yr) => (
+                        <option key={yr} value={yr}>
+                          {yr}
+                        </option>
+                      ))}
+                    </select>
                   </label>
 
                   <label className="full-span-field">
@@ -256,11 +341,21 @@ function AddSubject() {
                 )}
 
                 <div className="workflow-actions subject-panel-actions">
-                  <Link to="/add-student" className="secondary-button">
-                    Manage Students
-                  </Link>
+                  {editingSubjectId ? (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={handleCancelEdit}
+                    >
+                      Cancel
+                    </button>
+                  ) : (
+                    <Link to="/add-student" className="secondary-button">
+                      Manage Students
+                    </Link>
+                  )}
                   <button type="submit" className="primary-button">
-                    Add Subject
+                    {editingSubjectId ? "Save Changes" : "Add Subject"}
                   </button>
                 </div>
               </form>
@@ -285,8 +380,12 @@ function AddSubject() {
                   <div className="subject-list">
                     {visibleSubjects.map((subject) => {
                       const expired = isSubjectExpired(subject);
+                      const isEditing = editingSubjectId === subject.id;
                       return (
-                        <article className="subject-item-card" key={subject.id}>
+                        <article
+                          className={`subject-item-card${isEditing ? " selected" : ""}`}
+                          key={subject.id}
+                        >
                           <div className="subject-item-top">
                             <strong>{subject.name}</strong>
                             <span className={expired ? "pill pill-coral" : "pill pill-teal"}>
@@ -309,6 +408,13 @@ function AddSubject() {
                             >
                               Enroll Students
                             </Link>
+                            <button
+                              type="button"
+                              className="btn-edit-soft table-action-btn"
+                              onClick={() => handleStartEdit(subject)}
+                            >
+                              Edit
+                            </button>
                             <button
                               type="button"
                               className="btn-danger-soft table-action-btn"

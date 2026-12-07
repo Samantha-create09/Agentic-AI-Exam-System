@@ -30,6 +30,239 @@ function matchesSubject(exam, subject) {
   return false;
 }
 
+function computeStudentTrend(points) {
+  const scored = points.filter((p) => p.pct !== null);
+  if (scored.length === 0) {
+    return { label: "No Submissions", badgeClass: "pill pill-amber" };
+  }
+  if (scored.length === 1) {
+    return { label: "Single Test", badgeClass: "pill pill-indigo" };
+  }
+  const delta = Math.round((scored[scored.length - 1].pct - scored[0].pct) * 10) / 10;
+  if (delta >= 5) {
+    return { label: `+${delta}% Improving`, badgeClass: "pill pill-teal" };
+  }
+  if (delta <= -5) {
+    return { label: `${delta}% Needs Attention`, badgeClass: "pill pill-coral" };
+  }
+  return { label: "Steady", badgeClass: "pill pill-indigo" };
+}
+
+function StudentLineGraphPanel({ student, exams, onClose }) {
+  const [hoveredIdx, setHoveredIdx] = useState(null);
+
+  const points = useMemo(() => {
+    return (exams || []).map((ex, idx) => {
+      const score = student.scores?.[idx] ?? null;
+      const maxMarks = Math.max(1, Number(ex.totalMarks || 1));
+      const pct =
+        score !== null ? Math.round((Number(score) / maxMarks) * 1000) / 10 : null;
+      return {
+        index: idx,
+        label: ex.testLabel || `Test ${idx + 1}`,
+        title: ex.title || `Test ${idx + 1}`,
+        score,
+        maxMarks,
+        pct,
+      };
+    });
+  }, [student, exams]);
+
+  const trend = useMemo(() => computeStudentTrend(points), [points]);
+
+  // SVG coordinate space
+  const width = 680;
+  const height = 240;
+  const padLeft = 48;
+  const padRight = 28;
+  const padTop = 24;
+  const padBottom = 42;
+  const plotW = width - padLeft - padRight;
+  const plotH = height - padTop - padBottom;
+
+  const positioned = useMemo(() => {
+    const n = points.length;
+    return points.map((pt, idx) => {
+      const x = n === 1 ? padLeft + plotW / 2 : padLeft + (idx / (n - 1)) * plotW;
+      const y =
+        pt.pct !== null
+          ? padTop + plotH - (Math.min(100, Math.max(0, pt.pct)) / 100) * plotH
+          : padTop + plotH;
+      return { ...pt, x, y };
+    });
+  }, [points, plotW, plotH]);
+
+  const lineSegments = useMemo(() => {
+    const scoredPts = positioned.filter((pt) => pt.pct !== null);
+    if (scoredPts.length < 2) return "";
+    return scoredPts.map((pt) => `${pt.x},${pt.y}`).join(" ");
+  }, [positioned]);
+
+  const activePoint = hoveredIdx !== null ? positioned[hoveredIdx] : null;
+  const yTicks = [100, 75, 50, 25, 0];
+
+  return (
+    <section className="student-graph-panel" aria-label="Student Performance Graph">
+      <div className="student-graph-header">
+        <div>
+          <p className="dashboard-eyebrow" style={{ marginBottom: "4px" }}>
+            Individual Test-by-Test Trend
+          </p>
+          <div className="student-graph-title-row">
+            <h3>{student.name}</h3>
+            {student.rollNo && <span className="stat-pill">Roll: {student.rollNo}</span>}
+            <span className="stat-pill">{student.email}</span>
+            <span className="pill pill-gold">
+              Overall: {student.percentage !== null ? `${student.percentage}%` : "—"}
+            </span>
+            <span className={trend.badgeClass}>{trend.label}</span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className="secondary-button table-action-btn"
+          onClick={onClose}
+        >
+          Close
+        </button>
+      </div>
+
+      {points.length === 0 ? (
+        <p className="workflow-step">No tests available to plot yet.</p>
+      ) : (
+        <>
+          <div className="student-graph-svg-wrap">
+            <svg
+              viewBox={`0 0 ${width} ${height}`}
+              className="student-line-svg"
+              role="img"
+              aria-label={`Performance chart for ${student.name}`}
+            >
+              {yTicks.map((tick) => {
+                const y = padTop + plotH - (tick / 100) * plotH;
+                return (
+                  <g key={tick}>
+                    <line
+                      x1={padLeft}
+                      y1={y}
+                      x2={width - padRight}
+                      y2={y}
+                      stroke="#E2E6F0"
+                      strokeDasharray={tick === 0 ? undefined : "4 4"}
+                      strokeWidth="1"
+                    />
+                    <text
+                      x={padLeft - 10}
+                      y={y + 4}
+                      textAnchor="end"
+                      fill="#5B6482"
+                      fontSize="11"
+                      fontFamily="Inter, sans-serif"
+                    >
+                      {tick}%
+                    </text>
+                  </g>
+                );
+              })}
+
+              {lineSegments && (
+                <polyline
+                  fill="none"
+                  stroke="#3B49DF"
+                  strokeWidth="2.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  points={lineSegments}
+                />
+              )}
+
+              {positioned.map((pt) => {
+                const isAbsent = pt.pct === null;
+                const isActive = hoveredIdx === pt.index;
+                return (
+                  <g
+                    key={pt.index}
+                    className="graph-point-group"
+                    onMouseEnter={() => setHoveredIdx(pt.index)}
+                    onMouseLeave={() => setHoveredIdx(null)}
+                    onClick={() => setHoveredIdx(pt.index)}
+                  >
+                    <circle
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={14}
+                      fill="transparent"
+                      style={{ cursor: "pointer" }}
+                    />
+                    {isAbsent ? (
+                      <circle
+                        cx={pt.x}
+                        cy={pt.y}
+                        r={isActive ? 7 : 5.5}
+                        fill="#FDECEC"
+                        stroke="#B42318"
+                        strokeWidth="2"
+                        strokeDasharray="2 2"
+                      />
+                    ) : (
+                      <circle
+                        cx={pt.x}
+                        cy={pt.y}
+                        r={isActive ? 7.5 : 5.5}
+                        fill="#3B49DF"
+                        stroke="#FFFFFF"
+                        strokeWidth="2"
+                      />
+                    )}
+                    <text
+                      x={pt.x}
+                      y={height - 14}
+                      textAnchor="middle"
+                      fill="#333B59"
+                      fontSize="11.5"
+                      fontWeight={isActive ? "700" : "500"}
+                      fontFamily="Inter, sans-serif"
+                    >
+                      {pt.label}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+
+          <div className="student-graph-footer">
+            <div className="student-graph-legend">
+              <span className="legend-item">
+                <span className="legend-dot dot-cobalt" />
+                Scored Test
+              </span>
+              <span className="legend-item">
+                <span className="legend-dot dot-coral" />
+                Absent / Missing
+              </span>
+            </div>
+
+            <div className="student-graph-tooltip-bar">
+              {activePoint ? (
+                <span>
+                  <strong>{activePoint.label}</strong> ({activePoint.title}):{" "}
+                  {activePoint.pct !== null
+                    ? `${activePoint.score} / ${activePoint.maxMarks} (${activePoint.pct}%)`
+                    : "Absent / No submission recorded"}
+                </span>
+              ) : (
+                <span>Hover or click any test marker to inspect exact marks.</span>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 function Results() {
   const subjects = useMemo(() => loadSubjects(), []);
   const publishedExams = useMemo(() => loadPublishedExams(), []);
@@ -42,6 +275,7 @@ function Results() {
   const [error, setError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [visibleRowsCount, setVisibleRowsCount] = useState(ROWS_PER_PAGE);
+  const [selectedStudentEmail, setSelectedStudentEmail] = useState(null);
 
   const selectedSubject = useMemo(
     () => subjects.find((s) => s.id === selectedSubjectId) || null,
@@ -108,6 +342,7 @@ function Results() {
   useEffect(() => {
     setVisibleRowsCount(ROWS_PER_PAGE);
     setSearchQuery("");
+    setSelectedStudentEmail(null);
     if (selectedSubject && subjectExams.length > 0) {
       syncGradeSheet();
     } else {
@@ -202,6 +437,14 @@ function Results() {
 
   const hasMoreRows = visibleRowsCount < filteredRows.length;
 
+  const selectedStudent = useMemo(
+    () =>
+      (gradeSheet?.rows || []).find(
+        (row) => row.email === selectedStudentEmail
+      ) || null,
+    [gradeSheet, selectedStudentEmail]
+  );
+
   return (
     <div className="app-layout">
       <Sidebar />
@@ -221,11 +464,12 @@ function Results() {
             <p className="dashboard-eyebrow">Assessment Analytics</p>
             <h1>Master Grade Sheet</h1>
             <p>
-              Select a subject to sync live Google Forms quiz scores, inspect per-test
-              performance, filter student rows, and download the auto-updated Excel sheet.
+              Select a subject to sync Google Forms scores, download the Master Grade Sheet
+              Excel file, and click any student row to inspect their test-by-test trend.
             </p>
           </section>
 
+          {/* Clean top controls: Subject selector + Sync + primary Download */}
           <section className="workflow-card" style={{ marginBottom: "24px" }}>
             <div className="gradebook-controls">
               <label style={{ flex: "1 1 280px" }}>
@@ -285,6 +529,171 @@ function Results() {
               </div>
             )}
           </section>
+
+          {error && (
+            <div className="error-box" role="alert" style={{ marginBottom: "20px" }}>
+              {error}
+            </div>
+          )}
+
+          {gradeSheet?.examErrors?.length > 0 && (
+            <div className="amber-notice-box" style={{ marginBottom: "20px" }}>
+              <strong>Sync warnings:</strong>{" "}
+              {gradeSheet.examErrors
+                .map((errItem) => `${errItem.examTitle}: ${errItem.error}`)
+                .join(" | ")}
+            </div>
+          )}
+
+          {/* Immediately followed by the interactive Master Grade Sheet table */}
+          {selectedSubject && subjectExams.length === 0 ? (
+            <div className="dashboard-empty" style={{ marginBottom: "26px" }}>
+              <h3>No published exams linked to {selectedSubject.name}</h3>
+              <p>
+                Create and publish an exam with {selectedSubject.name} selected in
+                Step 1 to populate this subject&apos;s Master Grade Sheet automatically.
+              </p>
+              <Link to="/generate-questions" className="dashboard-primary-button">
+                Create an exam
+              </Link>
+            </div>
+          ) : gradeSheet ? (
+            <section className="workflow-card" style={{ marginBottom: "26px" }}>
+              <div className="gradesheet-matrix-toolbar">
+                <div>
+                  <h2>
+                    {selectedSubject?.name} ({selectedSubject?.courseCode}) — Master
+                    Grade Sheet
+                  </h2>
+                  <p className="workflow-step">
+                    Click any student row to view their test-by-test performance graph.
+                  </p>
+                </div>
+
+                <div className="gradesheet-search-box">
+                  <input
+                    type="search"
+                    placeholder="Filter by student name, roll no, or email..."
+                    value={searchQuery}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setVisibleRowsCount(ROWS_PER_PAGE);
+                    }}
+                    aria-label="Filter students in Master Grade Sheet"
+                  />
+                  <span className="stat-pill">
+                    Showing {visibleRows.length} of {filteredRows.length}
+                  </span>
+                </div>
+              </div>
+
+              {selectedStudent && (
+                <StudentLineGraphPanel
+                  student={selectedStudent}
+                  exams={gradeSheet.exams}
+                  onClose={() => setSelectedStudentEmail(null)}
+                />
+              )}
+
+              {filteredRows.length === 0 ? (
+                <p className="workflow-step" style={{ marginTop: "16px" }}>
+                  {gradeSheet.rows.length === 0
+                    ? "No enrolled students or submissions found yet for this subject."
+                    : "No students match your current search filter."}
+                </p>
+              ) : (
+                <>
+                  <div className="gradebook-table-wrap">
+                    <table className="gradebook-table">
+                      <thead>
+                        <tr>
+                          <th>Roll No</th>
+                          <th>Student Name</th>
+                          <th>Email</th>
+                          {gradeSheet.exams.map((ex) => (
+                            <th key={ex.formId || ex.testLabel}>
+                              <div>{ex.testLabel}</div>
+                              <small>
+                                {ex.title} ({ex.totalMarks}m)
+                              </small>
+                            </th>
+                          ))}
+                          <th>Total</th>
+                          <th>Avg %</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visibleRows.map((row) => {
+                          const isSelected = row.email === selectedStudentEmail;
+                          return (
+                            <tr
+                              key={row.email}
+                              className={`clickable-student-row${
+                                isSelected ? " is-selected" : ""
+                              }`}
+                              tabIndex={0}
+                              onClick={() =>
+                                setSelectedStudentEmail((prev) =>
+                                  prev === row.email ? null : row.email
+                                )
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  setSelectedStudentEmail((prev) =>
+                                    prev === row.email ? null : row.email
+                                  );
+                                }
+                              }}
+                            >
+                              <td>
+                                {row.unlisted ? (
+                                  <span className="pill pill-amber">Unlisted</span>
+                                ) : (
+                                  row.rollNo || "—"
+                                )}
+                              </td>
+                              <td>
+                                <strong>{row.name}</strong>
+                              </td>
+                              <td>{row.email}</td>
+                              {row.scores.map((score, idx) => (
+                                <td key={idx} className="numeric-cell">
+                                  {score === null ? "—" : score}
+                                </td>
+                              ))}
+                              <td className="numeric-cell">
+                                <strong>{row.total === null ? "—" : row.total}</strong>
+                              </td>
+                              <td className="numeric-cell">
+                                <strong>
+                                  {row.percentage === null ? "—" : `${row.percentage}%`}
+                                </strong>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {hasMoreRows && (
+                    <div className="load-more-row">
+                      <button
+                        type="button"
+                        className="secondary-button"
+                        onClick={() =>
+                          setVisibleRowsCount((count) => count + ROWS_PER_PAGE)
+                        }
+                      >
+                        Load more ({filteredRows.length - visibleRows.length} remaining)
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          ) : null}
 
           {/* 5 KPI Summary Cards */}
           <section className="gradesheet-kpi-grid">
@@ -402,24 +811,9 @@ function Results() {
             </article>
           </section>
 
-          {error && (
-            <div className="error-box" role="alert" style={{ marginBottom: "20px" }}>
-              {error}
-            </div>
-          )}
-
-          {gradeSheet?.examErrors?.length > 0 && (
-            <div className="amber-notice-box" style={{ marginBottom: "20px" }}>
-              <strong>Sync warnings:</strong>{" "}
-              {gradeSheet.examErrors
-                .map((errItem) => `${errItem.examTitle}: ${errItem.error}`)
-                .join(" | ")}
-            </div>
-          )}
-
           {/* Per-Test Summary Strip */}
           {testSummaryCards.length > 0 && (
-            <section className="dashboard-section" style={{ marginTop: 0, marginBottom: "24px" }}>
+            <section className="dashboard-section" style={{ marginTop: 0 }}>
               <div className="dashboard-section-heading">
                 <div>
                   <h2>Per-Test Summary</h2>
@@ -461,7 +855,7 @@ function Results() {
                       <div className="test-summary-links">
                         {ex.editUrl && (
                           <a
-                            href={ex.editUrl}
+                            href={`${ex.editUrl.split("#")[0]}#responses`}
                             target="_blank"
                             rel="noreferrer"
                             className="dashboard-text-link"
@@ -481,185 +875,6 @@ function Results() {
                         )}
                       </div>
                     )}
-                  </article>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {selectedSubject && subjectExams.length === 0 ? (
-            <div className="dashboard-empty">
-              <h3>No published exams linked to {selectedSubject.name}</h3>
-              <p>
-                Create and publish an exam with {selectedSubject.name} selected in
-                Step 1 to populate this subject&apos;s Master Grade Sheet automatically.
-              </p>
-              <Link to="/generate-questions" className="dashboard-primary-button">
-                Create an exam
-              </Link>
-            </div>
-          ) : gradeSheet ? (
-            <section className="workflow-card">
-              <div className="gradesheet-matrix-toolbar">
-                <div>
-                  <h2>
-                    {selectedSubject?.name} ({selectedSubject?.courseCode}) — Master
-                    Grade Sheet
-                  </h2>
-                  <p className="workflow-step">
-                    Scores sync from Google Forms respondent emails. Missing submissions
-                    display as —.
-                  </p>
-                </div>
-
-                <div className="gradesheet-search-box">
-                  <input
-                    type="search"
-                    placeholder="Filter by student name, roll no, or email..."
-                    value={searchQuery}
-                    onChange={(e) => {
-                      setSearchQuery(e.target.value);
-                      setVisibleRowsCount(ROWS_PER_PAGE);
-                    }}
-                    aria-label="Filter students in Master Grade Sheet"
-                  />
-                  <span className="stat-pill">
-                    Showing {visibleRows.length} of {filteredRows.length}
-                  </span>
-                </div>
-              </div>
-
-              {filteredRows.length === 0 ? (
-                <p className="workflow-step" style={{ marginTop: "16px" }}>
-                  {gradeSheet.rows.length === 0
-                    ? "No enrolled students or submissions found yet for this subject."
-                    : "No students match your current search filter."}
-                </p>
-              ) : (
-                <>
-                  <div className="gradebook-table-wrap">
-                    <table className="gradebook-table">
-                      <thead>
-                        <tr>
-                          <th>Roll No</th>
-                          <th>Student Name</th>
-                          <th>Email</th>
-                          {gradeSheet.exams.map((ex) => (
-                            <th key={ex.formId || ex.testLabel}>
-                              <div>{ex.testLabel}</div>
-                              <small>
-                                {ex.title} ({ex.totalMarks}m)
-                              </small>
-                            </th>
-                          ))}
-                          <th>Total</th>
-                          <th>Avg %</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {visibleRows.map((row) => (
-                          <tr key={row.email}>
-                            <td>
-                              {row.unlisted ? (
-                                <span className="pill pill-amber">Unlisted</span>
-                              ) : (
-                                row.rollNo || "—"
-                              )}
-                            </td>
-                            <td>
-                              <strong>{row.name}</strong>
-                            </td>
-                            <td>{row.email}</td>
-                            {row.scores.map((score, idx) => (
-                              <td key={idx} className="numeric-cell">
-                                {score === null ? "—" : score}
-                              </td>
-                            ))}
-                            <td className="numeric-cell">
-                              <strong>{row.total === null ? "—" : row.total}</strong>
-                            </td>
-                            <td className="numeric-cell">
-                              <strong>
-                                {row.percentage === null ? "—" : `${row.percentage}%`}
-                              </strong>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  {hasMoreRows && (
-                    <div className="load-more-row">
-                      <button
-                        type="button"
-                        className="secondary-button"
-                        onClick={() =>
-                          setVisibleRowsCount((count) => count + ROWS_PER_PAGE)
-                        }
-                      >
-                        Load more ({filteredRows.length - visibleRows.length} remaining)
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
-            </section>
-          ) : null}
-
-          {publishedExams.length > 0 && (
-            <section className="dashboard-section">
-              <div className="dashboard-section-heading">
-                <div>
-                  <h2>Direct Google Forms Response Links</h2>
-                  <p>Open any published exam&apos;s Google Form responses tab directly.</p>
-                </div>
-              </div>
-
-              <div className="published-exam-list">
-                {publishedExams.map((exam, index) => (
-                  <article
-                    className="published-exam-card"
-                    key={exam.formUrl || exam.editUrl || index}
-                  >
-                    <div className="published-exam-heading">
-                      <div className="published-exam-title">
-                        <h3>
-                          {exam.title ||
-                            exam.formTitle ||
-                            `Published exam ${index + 1}`}
-                        </h3>
-                        <p>
-                          {exam.subjectName
-                            ? `Subject: ${exam.subjectName}${
-                                exam.courseCode ? ` (${exam.courseCode})` : ""
-                              }`
-                            : "Unlinked subject"}
-                        </p>
-                      </div>
-                      <div className="published-banner-links">
-                        {exam.formUrl && (
-                          <a
-                            href={exam.formUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="secondary-button"
-                          >
-                            Student Form
-                          </a>
-                        )}
-                        {exam.editUrl && (
-                          <a
-                            href={exam.editUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="secondary-button"
-                          >
-                            Form Responses
-                          </a>
-                        )}
-                      </div>
-                    </div>
                   </article>
                 ))}
               </div>
