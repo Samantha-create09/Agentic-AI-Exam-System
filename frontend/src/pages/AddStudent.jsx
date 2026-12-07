@@ -1,0 +1,634 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
+import Sidebar from "../components/Sidebar";
+import {
+  createClientId,
+  isSubjectExpired,
+  loadSubjects,
+  saveSubjects,
+} from "../utils/subjectsStorage";
+
+const API_URL = "http://localhost:5000";
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const STUDENTS_PER_PAGE = 10;
+
+function sortStudentsNewestFirst(list) {
+  return [...(list || [])].sort((a, b) => {
+    const aTime = a?.invitedAt ? Date.parse(a.invitedAt) : 0;
+    const bTime = b?.invitedAt ? Date.parse(b.invitedAt) : 0;
+    if (!Number.isNaN(bTime) && !Number.isNaN(aTime) && bTime !== aTime) {
+      return bTime - aTime;
+    }
+    return String(b?.invitedAt || "").localeCompare(String(a?.invitedAt || ""));
+  });
+}
+
+function AddStudent() {
+  const location = useLocation();
+  const fileInputRef = useRef(null);
+
+  const [subjects, setSubjects] = useState(() => loadSubjects());
+  const [selectedSubjectId, setSelectedSubjectId] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    const paramId = params.get("subjectId");
+    const loaded = loadSubjects();
+    if (paramId && loaded.some((s) => s.id === paramId)) {
+      return paramId;
+    }
+    return loaded[0]?.id || "";
+  });
+
+  const [studentEmail, setStudentEmail] = useState("");
+  const [studentName, setStudentName] = useState("");
+  const [studentRollNo, setStudentRollNo] = useState("");
+
+  const [importFile, setImportFile] = useState(null);
+  const [importing, setImporting] = useState(false);
+  const [importSummary, setImportSummary] = useState(null);
+
+  const [visibleStudentsCount, setVisibleStudentsCount] =
+    useState(STUDENTS_PER_PAGE);
+  const [studentError, setStudentError] = useState("");
+  const [importError, setImportError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const paramId = params.get("subjectId");
+    if (paramId && subjects.some((s) => s.id === paramId)) {
+      setSelectedSubjectId(paramId);
+    }
+
+    const acceptEmail = (params.get("accept") || "").trim().toLowerCase();
+    const acceptSubject = (params.get("subject") || "").trim().toLowerCase();
+    if (!acceptEmail) return;
+
+    let updated = false;
+    const next = loadSubjects().map((subj) => {
+      if (acceptSubject && subj.name.trim().toLowerCase() !== acceptSubject) {
+        return subj;
+      }
+      const nextStudents = (subj.students || []).map((st) => {
+        if (st.email.toLowerCase() === acceptEmail && st.status !== "Accepted") {
+          updated = true;
+          return { ...st, status: "Accepted" };
+        }
+        return st;
+      });
+      return { ...subj, students: nextStudents };
+    });
+
+    if (updated) {
+      setSubjects(next);
+      saveSubjects(next);
+      setNotice(`Enrollment confirmed for ${acceptEmail}.`);
+    }
+  }, [location.search, subjects]);
+
+  const selectedSubject = useMemo(
+    () => subjects.find((s) => s.id === selectedSubjectId) || null,
+    [subjects, selectedSubjectId]
+  );
+
+  const selectedExpired = selectedSubject
+    ? isSubjectExpired(selectedSubject)
+    : false;
+
+  const sortedStudents = useMemo(
+    () => sortStudentsNewestFirst(selectedSubject?.students || []),
+    [selectedSubject]
+  );
+
+  const visibleStudents = useMemo(
+    () => sortedStudents.slice(0, visibleStudentsCount),
+    [sortedStudents, visibleStudentsCount]
+  );
+
+  const hasMoreStudents = visibleStudentsCount < sortedStudents.length;
+
+  const studentCounts = useMemo(() => {
+    const accepted = sortedStudents.filter((s) => s.status === "Accepted").length;
+    const pending = sortedStudents.length - accepted;
+    return { total: sortedStudents.length, accepted, pending };
+  }, [sortedStudents]);
+
+  function updateSubjects(next) {
+    setSubjects(next);
+    saveSubjects(next);
+  }
+
+  function handleSelectSubject(nextId) {
+    setSelectedSubjectId(nextId);
+    setVisibleStudentsCount(STUDENTS_PER_PAGE);
+    setStudentError("");
+    setImportError("");
+    setImportSummary(null);
+    setNotice("");
+  }
+
+  function handleAddStudent(event) {
+    event.preventDefault();
+    setStudentError("");
+    setNotice("");
+
+    if (!selectedSubject) {
+      setStudentError("Select a subject first.");
+      return;
+    }
+
+    if (selectedExpired) {
+      setStudentError("Cannot add students to an expired subject.");
+      return;
+    }
+
+    const email = studentEmail.trim().toLowerCase();
+    if (!EMAIL_REGEX.test(email)) {
+      setStudentError("Enter a valid student email address.");
+      return;
+    }
+
+    const existing = selectedSubject.students || [];
+    if (existing.some((st) => st.email.toLowerCase() === email)) {
+      setStudentError("This student email is already enrolled in this subject.");
+      return;
+    }
+
+    const newStudent = {
+      id: createClientId(),
+      rollNo: studentRollNo.trim(),
+      name: studentName.trim() || email.split("@")[0],
+      email,
+      status: "Pending",
+      invitedAt: new Date().toISOString(),
+    };
+
+    const next = subjects.map((subj) =>
+      subj.id === selectedSubject.id
+        ? { ...subj, students: [newStudent, ...(subj.students || [])] }
+        : subj
+    );
+    updateSubjects(next);
+    setStudentEmail("");
+    setStudentName("");
+    setStudentRollNo("");
+    setNotice(`Invitation recorded for ${email} (Pending).`);
+  }
+
+  async function handleBulkImport(event) {
+    event.preventDefault();
+    setImportError("");
+    setImportSummary(null);
+    setNotice("");
+
+    if (!selectedSubject) {
+      setImportError("Select a subject first.");
+      return;
+    }
+    if (selectedExpired) {
+      setImportError("Cannot import students into an expired subject.");
+      return;
+    }
+    if (!importFile) {
+      setImportError("Choose an .xlsx or .csv file to import.");
+      return;
+    }
+
+    setImporting(true);
+    try {
+      const form = new FormData();
+      form.append("file", importFile);
+      form.append("subject_name", selectedSubject.name);
+      form.append("course_code", selectedSubject.courseCode || "");
+      form.append("degree", selectedSubject.degree || "");
+      form.append("academic_year", selectedSubject.academicYear || "");
+      form.append("expiry_date", selectedSubject.expiryDate || "");
+      form.append(
+        "existing_emails",
+        JSON.stringify((selectedSubject.students || []).map((s) => s.email))
+      );
+      form.append("send_invites", "true");
+
+      const response = await fetch(`${API_URL}/api/subjects/import-students`, {
+        method: "POST",
+        body: form,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.message || data.detail || "Student import failed.");
+      }
+
+      const nowIso = new Date().toISOString();
+      const imported = (data.addedStudents || []).map((st) => ({
+        id: createClientId(),
+        rollNo: st.rollNo || "",
+        name: st.name || st.email.split("@")[0],
+        email: st.email,
+        status: st.status || "Pending",
+        invitedAt: st.invitedAt || nowIso,
+      }));
+
+      if (imported.length > 0) {
+        const next = subjects.map((subj) =>
+          subj.id === selectedSubject.id
+            ? { ...subj, students: [...imported, ...(subj.students || [])] }
+            : subj
+        );
+        updateSubjects(next);
+      }
+
+      setImportSummary({
+        importedCount: imported.length,
+        skippedCount: data.skippedCount || 0,
+        invalidRows: data.invalidRows || [],
+        emailReport: data.emailReport || null,
+      });
+      setImportFile(null);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    } catch (err) {
+      setImportError(err.message || "Student import failed.");
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  function handleMarkAccepted(studentId) {
+    if (!selectedSubject) return;
+    const next = subjects.map((subj) =>
+      subj.id === selectedSubject.id
+        ? {
+            ...subj,
+            students: (subj.students || []).map((st) =>
+              st.id === studentId ? { ...st, status: "Accepted" } : st
+            ),
+          }
+        : subj
+    );
+    updateSubjects(next);
+  }
+
+  function handleRemoveStudent(studentId) {
+    if (!selectedSubject) return;
+    const confirmed = window.confirm(
+      "Are you sure you want to remove this student?"
+    );
+    if (!confirmed) return;
+
+    const next = subjects.map((subj) =>
+      subj.id === selectedSubject.id
+        ? {
+            ...subj,
+            students: (subj.students || []).filter((st) => st.id !== studentId),
+          }
+        : subj
+    );
+    updateSubjects(next);
+  }
+
+  return (
+    <div className="app-layout">
+      <Sidebar />
+
+      <main className="main-content">
+        <div className="topbar">
+          <div className="topbar-title">Add Student</div>
+
+          <div className="user-area">
+            <strong>Teacher</strong>
+            <div className="avatar">T</div>
+          </div>
+        </div>
+
+        <div className="content dashboard-home">
+          <section className="page-heading">
+            <p className="dashboard-eyebrow">Student Enrollment</p>
+            <h1>Manage Class Rosters</h1>
+            <p>
+              Select a subject, enroll students individually or via Excel import, send class
+              invitations, and track enrollment status.
+            </p>
+          </section>
+
+          {notice && (
+            <div className="notice-box" style={{ marginTop: 0, marginBottom: "20px" }}>
+              {notice}
+            </div>
+          )}
+
+          {subjects.length === 0 ? (
+            <section className="workflow-card">
+              <div className="dashboard-empty">
+                <h3>No subjects registered yet</h3>
+                <p>
+                  Create a subject first so you can enroll students and import class rosters.
+                </p>
+                <Link to="/add-subject" className="dashboard-primary-button">
+                  Go to Add Subject
+                </Link>
+              </div>
+            </section>
+          ) : (
+            <>
+              {/* Top bar: Subject selector + metadata */}
+              <section className="workflow-card" style={{ marginBottom: "22px" }}>
+                <div className="student-subject-topbar">
+                  <label className="student-subject-select-label">
+                    Selected Subject
+                    <select
+                      value={selectedSubjectId}
+                      onChange={(e) => handleSelectSubject(e.target.value)}
+                    >
+                      {subjects.map((subj) => {
+                        const expired = isSubjectExpired(subj);
+                        return (
+                          <option key={subj.id} value={subj.id}>
+                            {subj.name} ({subj.courseCode}) — {subj.degree} ·{" "}
+                            {subj.academicYear}
+                            {expired ? " [Expired]" : ""}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </label>
+
+                  {selectedSubject && (
+                    <div className="student-subject-badges">
+                      <span className={selectedExpired ? "pill pill-coral" : "pill pill-teal"}>
+                        {selectedExpired ? "Expired" : "Active"}
+                      </span>
+                      <span className="stat-pill">
+                        Expires: <strong>{selectedSubject.expiryDate}</strong>
+                      </span>
+                      <span className="stat-pill">
+                        Total: <strong>{studentCounts.total}</strong>
+                      </span>
+                      <span className="pill pill-teal">
+                        Accepted: {studentCounts.accepted}
+                      </span>
+                      <span className="pill pill-amber">
+                        Pending: {studentCounts.pending}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {selectedExpired && selectedSubject && (
+                  <div className="error-box" style={{ marginTop: "16px" }}>
+                    This subject has expired (expiry date: {selectedSubject.expiryDate}). Adding
+                    or importing new students is disabled.
+                  </div>
+                )}
+              </section>
+
+              {/* Middle row: Single-student add form & Bulk Excel import side-by-side */}
+              <div className="student-entry-grid">
+                <section className="workflow-card student-entry-card">
+                  <div className="section-title-row">
+                    <span className="section-number">01</span>
+                    <h2>Add Single Student</h2>
+                  </div>
+
+                  <form onSubmit={handleAddStudent} className="subject-panel-form">
+                    <div className="form-grid">
+                      <label>
+                        Roll No (optional)
+                        <input
+                          type="text"
+                          placeholder="e.g. CS2026-01"
+                          value={studentRollNo}
+                          onChange={(e) => setStudentRollNo(e.target.value)}
+                          disabled={selectedExpired}
+                        />
+                      </label>
+
+                      <label>
+                        Student Name (optional)
+                        <input
+                          type="text"
+                          placeholder="e.g. Priya Nair"
+                          value={studentName}
+                          onChange={(e) => setStudentName(e.target.value)}
+                          disabled={selectedExpired}
+                        />
+                      </label>
+
+                      <label className="full-span-field">
+                        Student Email
+                        <input
+                          type="email"
+                          placeholder="student@university.edu"
+                          value={studentEmail}
+                          onChange={(e) => setStudentEmail(e.target.value)}
+                          disabled={selectedExpired}
+                          required
+                        />
+                      </label>
+                    </div>
+
+                    {studentError && (
+                      <div className="error-box" role="alert">
+                        {studentError}
+                      </div>
+                    )}
+
+                    <div className="workflow-actions subject-panel-actions">
+                      <span />
+                      <button
+                        type="submit"
+                        className="primary-button"
+                        disabled={selectedExpired}
+                      >
+                        Add Student
+                      </button>
+                    </div>
+                  </form>
+                </section>
+
+                <section className="workflow-card student-entry-card">
+                  <div className="section-title-row">
+                    <span className="section-number">02</span>
+                    <h2>Import Students from Excel (.xlsx / .csv)</h2>
+                  </div>
+
+                  <p className="workflow-step" style={{ marginTop: 0, marginBottom: "16px" }}>
+                    Upload a roster with Roll No, Student Name, and Email columns. Duplicates
+                    are skipped automatically and invites are sent when SMTP is configured.
+                  </p>
+
+                  <div className="bulk-import-template-row">
+                    <a
+                      href={`${API_URL}/api/subjects/student-template`}
+                      className="secondary-button"
+                    >
+                      Download Sample Excel Template
+                    </a>
+                  </div>
+
+                  <form onSubmit={handleBulkImport} className="bulk-import-form">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".xlsx,.csv"
+                      disabled={selectedExpired || importing}
+                      onChange={(e) => {
+                        setImportError("");
+                        setImportFile(e.target.files?.[0] || null);
+                      }}
+                    />
+                    <button
+                      type="submit"
+                      className="primary-button"
+                      disabled={!selectedSubject || selectedExpired || importing || !importFile}
+                    >
+                      {importing ? "Importing..." : "Import & Send Invitations"}
+                    </button>
+                  </form>
+
+                  {importError && (
+                    <div className="error-box" role="alert">
+                      {importError}
+                    </div>
+                  )}
+
+                  {importSummary && (
+                    <div className="import-result-stack">
+                      <div className="notice-box" style={{ marginTop: "12px" }}>
+                        Imported {importSummary.importedCount} student
+                        {importSummary.importedCount === 1 ? "" : "s"} ·{" "}
+                        {importSummary.skippedCount} duplicate
+                        {importSummary.skippedCount === 1 ? "" : "s"} skipped
+                        {importSummary.emailReport?.configured
+                          ? ` · ${importSummary.emailReport.sent} email invitation${
+                              importSummary.emailReport.sent === 1 ? "" : "s"
+                            } sent`
+                          : ""}
+                        {importSummary.invalidRows.length > 0
+                          ? ` · ${importSummary.invalidRows.length} invalid row(s) skipped`
+                          : ""}
+                      </div>
+
+                      {importSummary.emailReport &&
+                        !importSummary.emailReport.configured &&
+                        importSummary.importedCount > 0 && (
+                          <div className="amber-notice-box">
+                            {importSummary.emailReport.message}
+                          </div>
+                        )}
+
+                      {importSummary.emailReport?.failed?.length > 0 && (
+                        <div className="amber-notice-box">
+                          {importSummary.emailReport.failed.length} email(s) failed to send:{" "}
+                          {importSummary.emailReport.failed
+                            .map((f) => `${f.email} (${f.error})`)
+                            .join("; ")}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </section>
+              </div>
+
+              {/* Bottom full-width section: Enrolled Students Roster */}
+              <section className="workflow-card">
+                <div className="section-heading">
+                  <div className="section-title-row" style={{ marginBottom: 0 }}>
+                    <span className="section-number">03</span>
+                    <h2>Enrolled Students Roster ({sortedStudents.length})</h2>
+                  </div>
+                  {selectedSubject && (
+                    <span className="stat-pill">
+                      Showing {visibleStudents.length} of {sortedStudents.length}
+                    </span>
+                  )}
+                </div>
+
+                <div className="roster-table-wrap">
+                  {sortedStudents.length === 0 ? (
+                    <p className="workflow-step" style={{ margin: "18px 16px" }}>
+                      No students enrolled in {selectedSubject?.name || "this subject"} yet.
+                    </p>
+                  ) : (
+                    <table className="roster-table">
+                      <thead>
+                        <tr>
+                          <th>Roll No</th>
+                          <th>Name</th>
+                          <th>Email</th>
+                          <th>Status</th>
+                          <th>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visibleStudents.map((student) => (
+                          <tr key={student.id}>
+                            <td>{student.rollNo || "—"}</td>
+                            <td>
+                              <strong>{student.name || "—"}</strong>
+                            </td>
+                            <td>{student.email}</td>
+                            <td>
+                              <span
+                                className={
+                                  student.status === "Accepted"
+                                    ? "pill pill-teal"
+                                    : "pill pill-amber"
+                                }
+                              >
+                                {student.status === "Accepted"
+                                  ? "Accepted"
+                                  : "Pending"}
+                              </span>
+                            </td>
+                            <td>
+                              <div className="student-row-actions">
+                                {student.status !== "Accepted" && (
+                                  <button
+                                    type="button"
+                                    className="btn-accept-soft table-action-btn"
+                                    onClick={() => handleMarkAccepted(student.id)}
+                                  >
+                                    Mark Accepted
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn-danger-soft table-action-btn"
+                                  onClick={() => handleRemoveStudent(student.id)}
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+
+                {hasMoreStudents && (
+                  <div className="load-more-row">
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() =>
+                        setVisibleStudentsCount(
+                          (count) => count + STUDENTS_PER_PAGE
+                        )
+                      }
+                    >
+                      Load more ({sortedStudents.length - visibleStudents.length} remaining)
+                    </button>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+export default AddStudent;

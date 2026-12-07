@@ -1,5 +1,6 @@
 export const SUBJECTS_STORAGE_KEY = "aaes_subjects_v1";
 export const PUBLISHED_EXAMS_STORAGE_KEY = "aaes_published_exams_v1";
+export const GRADE_SHEETS_CACHE_KEY = "aaes_grade_sheets_v1";
 
 export function loadSubjects() {
   try {
@@ -76,4 +77,35 @@ export function savePublishedExams(exams) {
   const clean = Array.isArray(exams) ? exams : [];
   localStorage.setItem(PUBLISHED_EXAMS_STORAGE_KEY, JSON.stringify(clean));
   sessionStorage.setItem("publishedExams", JSON.stringify(clean));
+}
+
+export function loadGradeSheetsCache() {
+  try {
+    const raw = localStorage.getItem(GRADE_SHEETS_CACHE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveGradeSheetSnapshot(subjectId, gradeSheet) {
+  if (!subjectId || !gradeSheet) return;
+  const current = loadGradeSheetsCache();
+  current[subjectId] = {
+    syncedAt: gradeSheet.syncedAt || new Date().toISOString(),
+    summary: gradeSheet.summary || {},
+    exams: (gradeSheet.exams || []).map((ex) => ({
+      formId: ex.formId || "",
+      title: ex.title || "",
+      publishedAt: ex.publishedAt || "",
+      submissionsCount: ex.submissionsCount || 0,
+      responseTimestamps: Array.isArray(ex.responseTimestamps)
+        ? ex.responseTimestamps
+        : [],
+    })),
+  };
+  localStorage.setItem(GRADE_SHEETS_CACHE_KEY, JSON.stringify(current));
 }

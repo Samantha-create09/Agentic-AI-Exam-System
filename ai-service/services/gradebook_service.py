@@ -27,7 +27,7 @@ def get_gradebook_path(subject_key: str) -> str:
     if not clean:
         raise ValueError("Invalid subject key.")
     os.makedirs(GRADEBOOKS_DIR, exist_ok=True)
-    return os.path.join(GRADEBOOKS_DIR, f"{clean}_gradebook.xlsx")
+    return os.path.join(GRADEBOOKS_DIR, f"{clean}_master_grade_sheet.xlsx")
 
 
 def _extract_form_id(exam: dict) -> str:
@@ -137,8 +137,14 @@ def sync_subject_gradebook(
             "formId": form_id,
             "formUrl": exam.get("formUrl", ""),
             "editUrl": exam.get("editUrl", ""),
+            "publishedAt": exam.get("publishedAt", ""),
             "totalMarks": total_marks,
             "submissionsCount": len(submissions_by_email),
+            "responseTimestamps": [
+                str(r["submittedAt"])
+                for r in submissions_by_email.values()
+                if r.get("submittedAt")
+            ],
             "average": round(sum(scores) / len(scores), 2) if scores else None,
             "highest": max(scores) if scores else None,
             "lowest": min(scores) if scores else None,
@@ -213,7 +219,7 @@ def sync_subject_gradebook(
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Master Gradebook"
+    ws.title = "Master Grade Sheet"
 
     navy_fill = PatternFill(start_color="141842", end_color="141842", fill_type="solid")
     zebra_fill = PatternFill(start_color="F6F7FB", end_color="F6F7FB", fill_type="solid")
@@ -323,6 +329,13 @@ def sync_subject_gradebook(
     overall_avg = (
         round(sum(pct_values) / len(pct_values), 1) if pct_values else None
     )
+    totals_list = [r["total"] for r in matrix_rows if r["total"] is not None]
+    highest_total = max(totals_list) if totals_list else None
+    highest_pct = max(pct_values) if pct_values else None
+    enrolled_only_count = sum(1 for r in matrix_rows if not r.get("unlisted"))
+    pending_submissions = sum(
+        sum(1 for sc in r["scores"] if sc is None) for r in matrix_rows
+    )
 
     return {
         "success": True,
@@ -332,9 +345,13 @@ def sync_subject_gradebook(
         "rows": matrix_rows,
         "summary": {
             "totalStudents": len(roster_rows),
+            "enrolledStudents": enrolled_only_count,
             "testsConducted": len(exam_summaries),
             "maxPossibleTotal": max_possible_total,
             "overallClassAveragePct": overall_avg,
+            "highestTotal": highest_total,
+            "highestPct": highest_pct,
+            "pendingSubmissions": pending_submissions,
         },
         "examErrors": exam_errors,
     }

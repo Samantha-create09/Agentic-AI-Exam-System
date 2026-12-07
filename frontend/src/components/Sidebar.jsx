@@ -4,7 +4,6 @@ import BrandMark from "./BrandMark";
 const CREATE_EXAM_PATHS = [
   "/generate-questions",
   "/select-concepts",
-  "/review-questions",
   "/create-exam",
 ];
 
@@ -53,7 +52,7 @@ function Sidebar() {
         </NavLink>
 
         <NavLink
-          to="/subjects"
+          to="/add-subject"
           className={({ isActive }) =>
             `nav-item${isActive ? " active" : ""}`
           }
@@ -69,13 +68,40 @@ function Sidebar() {
             strokeLinejoin="round"
             aria-hidden="true"
           >
-            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-            <circle cx="9" cy="7" r="4" />
-            <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-            <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
           </svg>
-          Subjects &amp; Students
+          Add Subject
         </NavLink>
+
+        <NavLink
+          to="/add-student"
+          className={({ isActive }) =>
+            `nav-item${isActive ? " active" : ""}`
+          }
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+            <circle cx="8.5" cy="7" r="4" />
+            <line x1="20" y1="8" x2="20" y2="14" />
+            <line x1="23" y1="11" x2="17" y2="11" />
+          </svg>
+          Add Student
+        </NavLink>
+      </div>
+
+      <div className="nav-section">
+        <div className="nav-title">Exam Workflow</div>
 
         <NavLink
           to="/generate-questions"
@@ -98,6 +124,52 @@ function Sidebar() {
             <path d="M5 12h14" />
           </svg>
           Create Exam
+        </NavLink>
+
+        <NavLink
+          to="/review-questions"
+          className={({ isActive }) =>
+            `nav-item${isActive ? " active" : ""}`
+          }
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M9 11l3 3L22 4" />
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+          </svg>
+          Review Questions
+        </NavLink>
+
+        <NavLink
+          to="/publish-exam"
+          className={({ isActive }) =>
+            `nav-item${isActive ? " active" : ""}`
+          }
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M22 2L11 13" />
+            <polygon points="22 2 15 22 11 13 2 9 22 2" />
+          </svg>
+          Publish Exam
         </NavLink>
       </div>
 

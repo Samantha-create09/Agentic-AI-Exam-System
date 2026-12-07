@@ -157,6 +157,12 @@ app.post(
                     contentType: "application/pdf"
                 });
             }
+            if (req.body?.exam_title !== undefined) {
+                form.append("exam_title", String(req.body.exam_title));
+            }
+            if (req.body?.subject_name !== undefined) {
+                form.append("subject_name", String(req.body.subject_name));
+            }
 
             const response = await axios.post(
                 `${AI_URL}/api/analyze-material`,
@@ -260,6 +266,18 @@ app.post("/api/deploy-google-form", async (req, res) => {
     }
 });
 
+app.get("/api/generations", async (req, res) => {
+    try {
+        const response = await axios.get(
+            `${AI_URL}/api/generations`,
+            { timeout: 15000 }
+        );
+        res.status(response.status).json(response.data);
+    } catch (error) {
+        sendUpstreamError(res, error, "Could not load saved exam sessions.");
+    }
+});
+
 app.get("/api/generation/:generationId", async (req, res) => {
     try {
         const response = await axios.get(
@@ -346,7 +364,7 @@ app.post(
     }
 );
 
-// FEATURE 2: Master Gradebook sync & download proxies.
+// FEATURE 2: Master Grade Sheet sync & download proxies.
 app.post("/api/results/sync-gradebook", async (req, res) => {
     try {
         const response = await axios.post(
@@ -356,7 +374,7 @@ app.post("/api/results/sync-gradebook", async (req, res) => {
         );
         res.status(response.status).json(response.data);
     } catch (error) {
-        sendUpstreamError(res, error, "Could not sync gradebook from Google Forms.");
+        sendUpstreamError(res, error, "Could not sync master grade sheet from Google Forms.");
     }
 });
 
@@ -369,12 +387,15 @@ app.get("/api/results/download-gradebook/:subjectKey", async (req, res) => {
         if (response.headers["content-type"]) {
             res.setHeader("Content-Type", response.headers["content-type"]);
         }
-        if (response.headers["content-disposition"]) {
-            res.setHeader("Content-Disposition", response.headers["content-disposition"]);
-        }
+        const safeKey = String(req.params.subjectKey || "subject").replace(/[^a-zA-Z0-9_-]/g, "") || "subject";
+        res.setHeader(
+            "Content-Disposition",
+            response.headers["content-disposition"] ||
+                `attachment; filename="${safeKey}_master_grade_sheet.xlsx"`
+        );
         response.data.pipe(res);
     } catch (error) {
-        sendUpstreamError(res, error, "Could not download master gradebook.");
+        sendUpstreamError(res, error, "Could not download master grade sheet.");
     }
 });
 

@@ -79,6 +79,15 @@ class StorageService:
         with self.lock:
             return self._read()["generations"].get(generation_id)
 
+    def list_generations(self):
+        with self.lock:
+            records = list(self._read()["generations"].values())
+        records.sort(
+            key=lambda r: r.get("created_at") or r.get("updated_at") or "",
+            reverse=True,
+        )
+        return records
+
     def find_cached_analysis(self, content_hash, extracted_text=None):
         if not content_hash and not extracted_text:
             return None

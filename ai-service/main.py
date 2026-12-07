@@ -120,6 +120,8 @@ class GenerateRequest(BaseModel):
     marks_per_question: Literal[1, 2] = 1
     special_instructions: str = ""
     bloom_distribution: dict[str, int]
+    exam_title: str = ""
+    subject_name: str = ""
 
 
 class ConceptSearchRequest(BaseModel):
@@ -360,9 +362,15 @@ def test():
 
 # STEP 1: Upload, extract and analyse once (with SHA-256 cache reuse).
 @app.post("/api/analyze-material")
-async def analyze_material(files: list[UploadFile] = File(...)):
+async def analyze_material(
+    files: list[UploadFile] = File(...),
+    exam_title: str = Form(""),
+    subject_name: str = Form(""),
+):
     uploads = []
     try:
+        clean_exam_title = exam_title.strip()
+        clean_subject_name = subject_name.strip()
         uploads = _save_uploads(files)
         text, total_pages = extract_text_from_pdfs(
             uploads, max_pages=MAX_COMBINED_PAGES
@@ -387,6 +395,8 @@ async def analyze_material(files: list[UploadFile] = File(...)):
                 "concept_graph": graph,
                 "total_pdf_pages": cached_pages,
                 "source_files": cached_files,
+                "exam_title": clean_exam_title,
+                "subject_name": clean_subject_name,
                 "questions": [],
                 "settings": {},
                 "selected_concept_ids": [],
@@ -409,6 +419,8 @@ async def analyze_material(files: list[UploadFile] = File(...)):
             "concept_graph": graph,
             "total_pdf_pages": total_pages,
             "source_files": source_files,
+            "exam_title": clean_exam_title,
+            "subject_name": clean_subject_name,
             "questions": [],
             "settings": {},
             "selected_concept_ids": [],
@@ -558,7 +570,7 @@ def generate_questions(request: GenerateRequest):
                 "questions": questions
             }
 
-        storage_service.update_generation(request.generation_id, {
+        update_payload = {
             "questions": questions,
             "settings": {
                 "type_counts": type_counts,
@@ -574,7 +586,13 @@ def generate_questions(request: GenerateRequest):
             "selected_source_pages": pages,
             "selected_concept_names": names,
             "status": "questions_generated"
-        })
+        }
+        if request.exam_title.strip():
+            update_payload["exam_title"] = request.exam_title.strip()
+        if request.subject_name.strip():
+            update_payload["subject_name"] = request.subject_name.strip()
+
+        storage_service.update_generation(request.generation_id, update_payload)
 
         return {
             "success": True,
@@ -845,6 +863,27 @@ def deploy_google_form(request: GoogleFormRequest):
         traceback.print_exc()
         raise HTTPException(500, str(exc))
 
+@app.get("/api/generations")
+def list_generations():
+    records = storage_service.list_generations()
+    items = []
+    for record in records:
+        questions = record.get("questions", [])
+        source_files = record.get("source_files", [])
+        exam_title = (record.get("exam_title") or "").strip()
+        items.append({
+            "generation_id": record.get("generation_id"),
+            "exam_title": exam_title or (", ".join(source_files) if source_files else "Untitled Exam"),
+            "subject_name": record.get("subject_name", ""),
+            "source_files": source_files,
+            "question_count": len(questions) if isinstance(questions, list) else 0,
+            "status": record.get("status", "material_analyzed"),
+            "created_at": record.get("created_at"),
+            "updated_at": record.get("updated_at"),
+        })
+    return {"success": True, "generations": items}
+
+
 @app.get("/api/generation/{generation_id}")
 def get_generation_status(generation_id: str):
     record = _get_record(generation_id)
@@ -852,6 +891,11 @@ def get_generation_status(generation_id: str):
     return {
         "success": True,
         "generation_id": generation_id,
+        "exam_title": record.get("exam_title", ""),
+        "subject_name": record.get("subject_name", ""),
+        "source_files": record.get("source_files", []),
+        "settings": record.get("settings", {}),
+        "created_at": record.get("created_at"),
         "questions": record.get("questions", []),
         "individual_retry_counts": record.get("individual_retry_counts", {}),
         "individual_retry_total": record.get("individual_retry_total", 0),
@@ -992,7 +1036,7 @@ def download_gradebook(subject_key: str):
     if not os.path.exists(file_path):
         raise HTTPException(
             404,
-            "Master gradebook not found yet. Sync marks from Google Forms first.",
+            "Master grade sheet not found yet. Sync marks from Google Forms first.",
         )
 
     filename = os.path.basename(file_path)
@@ -1000,4 +1044,7 @@ def download_gradebook(subject_key: str):
         path=file_path,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         filename=filename,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"'
+        },
     )

@@ -176,6 +176,8 @@ export default function GenerateQuestions() {
         try {
             const form = new FormData();
             files.forEach(file => form.append("files", file));
+            form.append("exam_title", title.trim());
+            form.append("subject_name", selectedSubject.name);
 
             const response = await fetch(`${API_URL}/api/analyze-material`, {
                 method: "POST",
@@ -245,7 +247,7 @@ export default function GenerateQuestions() {
                                                 No active (non-expired) subjects are registered yet. Add a subject
                                                 before creating an exam.
                                             </p>
-                                            <Link to="/subjects" className="primary-button">
+                                            <Link to="/add-subject" className="primary-button">
                                                 Add a Subject first
                                             </Link>
                                         </div>

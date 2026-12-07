@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import WorkflowStepper from "../components/WorkflowStepper";
@@ -57,16 +57,44 @@ function updateItem(items, index, changes) {
     );
 }
 
+function formatSessionOption(session) {
+    const title = session.exam_title
+        || (session.source_files || []).join(", ")
+        || "Untitled Exam";
+    const subjectPart = session.subject_name ? ` · ${session.subject_name}` : "";
+    const countPart = `${session.question_count ?? 0} Qs`;
+    const datePart = session.created_at
+        ? ` · ${new Date(session.created_at).toLocaleDateString()}`
+        : "";
+    return `${title}${subjectPart} (${countPart})${datePart}`;
+}
+
 export default function ReviewQuestions() {
     const navigate = useNavigate();
 
-    const generationId = sessionStorage.getItem("generationId");
-    const settings = loadJson("generationSettings", {});
-    const selectedConceptIds = loadJson("selectedConceptIds", []);
-    const selectedSubtopicIds = loadJson("selectedSubtopicIds", []);
+    const initialSettings = useMemo(() => loadJson("generationSettings", {}), []);
+    const selectedConceptIds = useMemo(() => loadJson("selectedConceptIds", []), []);
+    const selectedSubtopicIds = useMemo(() => loadJson("selectedSubtopicIds", []), []);
+
+    const [generationId, setGenerationId] = useState(
+        () => sessionStorage.getItem("generationId") || ""
+    );
+    const [sessions, setSessions] = useState([]);
+    const [loadingSessions, setLoadingSessions] = useState(true);
+    const [switchingSession, setSwitchingSession] = useState(false);
+
+    const [examTitle, setExamTitle] = useState(
+        () => sessionStorage.getItem("examTitle") || ""
+    );
+    const [examSubject, setExamSubject] = useState(
+        () => sessionStorage.getItem("examSubject") || ""
+    );
+    const [marksPerQuestion, setMarksPerQuestion] = useState(
+        () => Number(initialSettings.marks_per_question || 1)
+    );
 
     const [questions, setQuestions] = useState(
-        loadJson("generatedQuestions", [])
+        () => loadJson("generatedQuestions", [])
     );
     const [loading, setLoading] = useState(false);
     const [retryingQuestion, setRetryingQuestion] = useState(null);
@@ -81,72 +109,125 @@ export default function ReviewQuestions() {
     const hasTriggeredGenerateRef = useRef(false);
 
     const totalMarks = useMemo(
-        () => questions.reduce((sum, q) => sum + Number(q.marks || settings.marks_per_question || 1), 0),
-        [questions, settings.marks_per_question]
+        () =>
+            questions.reduce(
+                (sum, q) => sum + Number(q.marks || marksPerQuestion || 1),
+                0
+            ),
+        [questions, marksPerQuestion]
     );
 
-    useEffect(() => {
-        if (!generationId) {
-            setError("Generation session not found. Please start again.");
-            return;
+    const fetchSessionsList = useCallback(async () => {
+        try {
+            const response = await fetch(`${API_URL}/api/generations`);
+            const data = await response.json().catch(() => ({}));
+            if (response.ok && Array.isArray(data.generations)) {
+                setSessions(data.generations);
+                return data.generations;
+            }
+        } catch (err) {
+            console.error("Could not load generation sessions:", err);
+        } finally {
+            setLoadingSessions(false);
         }
-
-        fetch(`${API_URL}/api/generation/${encodeURIComponent(generationId)}`)
-            .then(response => response.json())
-            .then(data => {
-                if (!data.success) return;
-
-                if (Array.isArray(data.questions) && data.questions.length) {
-                    setQuestions(data.questions);
-                    sessionStorage.setItem(
-                        "generatedQuestions",
-                        JSON.stringify(data.questions)
-                    );
-                }
-
-                setRetryCounts(data.individual_retry_counts || {});
-                setIndividualRetryTotal(data.individual_retry_total || 0);
-                setPaperRetryCount(data.paper_retry_count || 0);
-            })
-            .catch(err => console.error("Could not restore retry status:", err));
-
-        // If arriving from Step 2, generate the paper once (guarded against StrictMode double-mount).
-        if (
-            !hasTriggeredGenerateRef.current &&
-            new URLSearchParams(window.location.search).get("stage") === "generate"
-        ) {
-            hasTriggeredGenerateRef.current = true;
-            generatePaper();
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
+        return [];
     }, []);
 
-    async function generatePaper() {
+    const loadGenerationSession = useCallback(async (targetId, options = {}) => {
+        if (!targetId) return;
+        const { showLoader = true } = options;
+        if (showLoader) setSwitchingSession(true);
+        setError("");
+        try {
+            const response = await fetch(
+                `${API_URL}/api/generation/${encodeURIComponent(targetId)}`
+            );
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.success) {
+                throw new Error(
+                    data.message || data.detail || "Could not load exam session."
+                );
+            }
+
+            sessionStorage.setItem("generationId", targetId);
+            setGenerationId(targetId);
+
+            const loadedQuestions = Array.isArray(data.questions) ? data.questions : [];
+            setQuestions(loadedQuestions);
+            sessionStorage.setItem(
+                "generatedQuestions",
+                JSON.stringify(loadedQuestions)
+            );
+
+            const resolvedTitle =
+                (data.exam_title || "").trim() ||
+                (data.source_files || []).join(", ") ||
+                sessionStorage.getItem("examTitle") ||
+                "Examination Paper";
+            const resolvedSubject =
+                (data.subject_name || "").trim() ||
+                sessionStorage.getItem("examSubject") ||
+                "";
+
+            setExamTitle(resolvedTitle);
+            setExamSubject(resolvedSubject);
+            sessionStorage.setItem("examTitle", resolvedTitle);
+            if (resolvedSubject) {
+                sessionStorage.setItem("examSubject", resolvedSubject);
+            }
+
+            const sessionMarks = Number(
+                data.settings?.marks_per_question ||
+                    loadedQuestions[0]?.marks ||
+                    1
+            );
+            setMarksPerQuestion(sessionMarks);
+
+            setRetryCounts(data.individual_retry_counts || {});
+            setIndividualRetryTotal(data.individual_retry_total || 0);
+            setPaperRetryCount(data.paper_retry_count || 0);
+        } catch (err) {
+            setError(err.message || "Could not restore generation session.");
+        } finally {
+            if (showLoader) setSwitchingSession(false);
+        }
+    }, []);
+
+    async function generatePaper(targetId) {
+        const activeId = targetId || generationId;
+        if (!activeId) return;
+
         setLoading(true);
         setError("");
         try {
+            const currentSettings = loadJson("generationSettings", {});
+            const currentTitle = sessionStorage.getItem("examTitle") || "";
+            const currentSubject = sessionStorage.getItem("examSubject") || "";
+
             const bloomDistribution = {
-                Remember: Number(settings.remember_count || 0),
-                Understand: Number(settings.understand_count || 0),
-                Apply: Number(settings.apply_count || 0),
-                Analyze: Number(settings.analyze_count || 0),
-                Evaluate: Number(settings.evaluate_count || 0),
-                Create: Number(settings.create_count || 0)
+                Remember: Number(currentSettings.remember_count || 0),
+                Understand: Number(currentSettings.understand_count || 0),
+                Apply: Number(currentSettings.apply_count || 0),
+                Analyze: Number(currentSettings.analyze_count || 0),
+                Evaluate: Number(currentSettings.evaluate_count || 0),
+                Create: Number(currentSettings.create_count || 0)
             };
 
             const data = await api("/api/generate-questions", {
-                generation_id: generationId,
+                generation_id: activeId,
                 selected_concept_ids: selectedConceptIds,
                 selected_subtopic_ids: selectedSubtopicIds,
-                mcq_count: Number(settings.mcq_count || 0),
-                true_false_count: Number(settings.true_false_count || 0),
-                statement_mcq_count: Number(settings.statement_mcq_count || 0),
-                fill_blank_count: Number(settings.fill_blank_count || 0),
-                short_answer_count: Number(settings.short_answer_count || 0),
-                difficulty: settings.difficulty || "Medium",
-                marks_per_question: Number(settings.marks_per_question || 1),
-                special_instructions: settings.special_instructions || "",
-                bloom_distribution: bloomDistribution
+                mcq_count: Number(currentSettings.mcq_count || 0),
+                true_false_count: Number(currentSettings.true_false_count || 0),
+                statement_mcq_count: Number(currentSettings.statement_mcq_count || 0),
+                fill_blank_count: Number(currentSettings.fill_blank_count || 0),
+                short_answer_count: Number(currentSettings.short_answer_count || 0),
+                difficulty: currentSettings.difficulty || "Medium",
+                marks_per_question: Number(currentSettings.marks_per_question || 1),
+                special_instructions: currentSettings.special_instructions || "",
+                bloom_distribution: bloomDistribution,
+                exam_title: currentTitle,
+                subject_name: currentSubject
             });
 
             if (!data.success) {
@@ -167,12 +248,43 @@ export default function ReviewQuestions() {
                 totalQuestions: data.totalQuestions
             }));
             window.history.replaceState({}, "", "/review-questions");
+            fetchSessionsList();
         } catch (err) {
             setError(err.message);
         } finally {
             setLoading(false);
         }
     }
+
+    useEffect(() => {
+        const isGenerateStage =
+            new URLSearchParams(window.location.search).get("stage") === "generate";
+
+        async function init() {
+            const list = await fetchSessionsList();
+            const storedId = sessionStorage.getItem("generationId") || "";
+
+            if (isGenerateStage && storedId && !hasTriggeredGenerateRef.current) {
+                hasTriggeredGenerateRef.current = true;
+                await generatePaper(storedId);
+                return;
+            }
+
+            if (storedId) {
+                await loadGenerationSession(storedId, { showLoader: false });
+                return;
+            }
+
+            if (list.length > 0) {
+                const preferred =
+                    list.find((item) => item.question_count > 0) || list[0];
+                await loadGenerationSession(preferred.generation_id);
+            }
+        }
+
+        init();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     function saveQuestions(next) {
         setQuestions(next);
@@ -181,6 +293,14 @@ export default function ReviewQuestions() {
 
     function changeQuestion(index, field, value) {
         saveQuestions(updateItem(questions, index, { [field]: value }));
+    }
+
+    async function handleSessionChange(nextId) {
+        if (!nextId || nextId === generationId) return;
+        setNotice("");
+        setFeedback({});
+        setPaperFeedback("");
+        await loadGenerationSession(nextId);
     }
 
     async function retryOne(question) {
@@ -246,8 +366,9 @@ export default function ReviewQuestions() {
             return;
         }
         sessionStorage.setItem("generatedQuestions", JSON.stringify(questions));
-        sessionStorage.setItem("pendingPublish", "true");
-        navigate("/published-exams?stage=publish");
+        if (examTitle) sessionStorage.setItem("examTitle", examTitle);
+        if (examSubject) sessionStorage.setItem("examSubject", examSubject);
+        navigate("/publish-exam");
     }
 
     return (
@@ -278,12 +399,12 @@ export default function ReviewQuestions() {
                                 </p>
                             </div>
                         </div>
-                    ) : !generationId ? (
+                    ) : !generationId && !loadingSessions && sessions.length === 0 ? (
                         <div className="workflow-page review-page">
                             <div className="workflow-card">
-                                <h2>Generation session not found</h2>
+                                <h2>No saved exam sessions found</h2>
                                 <p className="workflow-step">
-                                    Please upload and analyse your study material first.
+                                    Please upload and analyse your study material first to create an exam paper.
                                 </p>
                                 <div className="workflow-actions">
                                     <button
@@ -309,6 +430,29 @@ export default function ReviewQuestions() {
                             </header>
 
                             <div className="workflow-card">
+                                {sessions.length > 0 && (
+                                    <div className="session-selector-bar">
+                                        <label htmlFor="exam-session-select">
+                                            Exam Session
+                                            <select
+                                                id="exam-session-select"
+                                                value={generationId}
+                                                onChange={(e) => handleSessionChange(e.target.value)}
+                                                disabled={switchingSession}
+                                            >
+                                                {sessions.map((session) => (
+                                                    <option
+                                                        key={session.generation_id}
+                                                        value={session.generation_id}
+                                                    >
+                                                        {formatSessionOption(session)}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </label>
+                                    </div>
+                                )}
+
                                 <div className="review-summary-bar">
                                     <div className="review-stat-pills">
                                         <span className="stat-pill">
@@ -317,173 +461,202 @@ export default function ReviewQuestions() {
                                         <span className="stat-pill">
                                             Total marks: <strong>{totalMarks}</strong>
                                         </span>
+                                        {examSubject && (
+                                            <span className="stat-pill">
+                                                Subject: <strong>{examSubject}</strong>
+                                            </span>
+                                        )}
                                     </div>
                                     <span className="pill pill-gold">
-                                        {sessionStorage.getItem("examTitle") || "Examination Paper"}
+                                        {examTitle || "Examination Paper"}
                                     </span>
                                 </div>
 
-                                {questions.map((question, index) => {
-                                    const qMarks = Number(question.marks || settings.marks_per_question || 1);
-                                    return (
-                                        <article className="question-card" key={question.question_id || index}>
-                                            <div className="question-card-top">
-                                                <h2>Question {index + 1}</h2>
-                                                <div className="badge-group">
-                                                    <span className={getTypePillClass(question.type)}>
-                                                        {formatTypeLabel(question.type)}
-                                                    </span>
-                                                    <span className="pill pill-indigo">
-                                                        {question.bloomLevel}
-                                                    </span>
-                                                    <span className="pill pill-gold">
-                                                        {qMarks} {qMarks === 1 ? "mark" : "marks"}
-                                                    </span>
+                                {switchingSession ? (
+                                    <div className="processing-card" style={{ padding: "40px 24px" }}>
+                                        <div className="loader" />
+                                        <p style={{ marginTop: "14px" }}>Loading exam session...</p>
+                                    </div>
+                                ) : questions.length === 0 ? (
+                                    <div className="notice-box" style={{ marginBottom: "18px" }}>
+                                        This session has no generated questions yet. Choose another
+                                        Exam Session above or continue from Step 1 / Step 2 to generate questions.
+                                    </div>
+                                ) : (
+                                    questions.map((question, index) => {
+                                        const qMarks = Number(
+                                            question.marks || marksPerQuestion || 1
+                                        );
+                                        return (
+                                            <article className="question-card" key={question.question_id || index}>
+                                                <div className="question-card-top">
+                                                    <h2>Question {index + 1}</h2>
+                                                    <div className="badge-group">
+                                                        <span className={getTypePillClass(question.type)}>
+                                                            {formatTypeLabel(question.type)}
+                                                        </span>
+                                                        <span className="pill pill-indigo">
+                                                            {question.bloomLevel}
+                                                        </span>
+                                                        <span className="pill pill-gold">
+                                                            {qMarks} {qMarks === 1 ? "mark" : "marks"}
+                                                        </span>
+                                                    </div>
                                                 </div>
-                                            </div>
 
-                                            <label>
-                                                Question text
-                                                <textarea
-                                                    rows={3}
-                                                    value={question.question}
-                                                    onChange={e => changeQuestion(index, "question", e.target.value)}
-                                                />
-                                            </label>
-
-                                            {["MCQ", "TRUE_FALSE", "STATEMENT_MCQ"].includes(question.type) && (
                                                 <label>
-                                                    Options (one per line)
+                                                    Question text
                                                     <textarea
-                                                        rows={4}
-                                                        value={(question.options || []).join("\n")}
-                                                        onChange={e => changeQuestion(
-                                                            index,
-                                                            "options",
-                                                            e.target.value.split("\n").map(x => x.trim()).filter(Boolean)
-                                                        )}
-                                                    />
-                                                </label>
-                                            )}
-
-                                            <div className="form-grid">
-                                                <label>
-                                                    Correct answer
-                                                    <input
-                                                        value={question.correctAnswer || ""}
-                                                        onChange={e => changeQuestion(index, "correctAnswer", e.target.value)}
-                                                    />
-                                                </label>
-                                                <label>
-                                                    Bloom level
-                                                    <select
-                                                        value={question.bloomLevel}
-                                                        onChange={e => changeQuestion(index, "bloomLevel", e.target.value)}
-                                                    >
-                                                        {BLOOM_FIELDS.map(level => <option key={level}>{level}</option>)}
-                                                    </select>
-                                                </label>
-                                            </div>
-
-                                            {["FILL_BLANK", "SHORT_ANSWER"].includes(question.type) && (
-                                                <label>
-                                                    Accepted answers (comma-separated)
-                                                    <input
-                                                        value={(question.acceptedAnswers || []).join(", ")}
-                                                        onChange={e => changeQuestion(
-                                                            index,
-                                                            "acceptedAnswers",
-                                                            e.target.value.split(",").map(x => x.trim()).filter(Boolean)
-                                                        )}
-                                                    />
-                                                </label>
-                                            )}
-
-                                            <div className="question-meta-row">
-                                                <div>
-                                                    <strong>Concept:</strong> {question.concept || "Not specified"}
-                                                </div>
-                                                <div>
-                                                    <strong>Source:</strong>{" "}
-                                                    {question.source
-                                                        ? `${(question.source.files || []).join(", ")} · pp. ${(question.source.pages || []).join(", ")}`
-                                                        : "Source metadata unavailable"}
-                                                </div>
-                                            </div>
-
-                                            <div className="retry-box">
-                                                <label>
-                                                    Teacher feedback for single-question retry
-                                                    <textarea
-                                                        rows={2}
-                                                        value={feedback[question.question_id] || ""}
-                                                        onChange={e => setFeedback(current => ({
-                                                            ...current,
-                                                            [question.question_id]: e.target.value
-                                                        }))}
-                                                        placeholder="Explain what is incorrect or should be improved..."
+                                                        rows={3}
+                                                        value={question.question}
+                                                        onChange={e => changeQuestion(index, "question", e.target.value)}
                                                     />
                                                 </label>
 
-                                                <button
-                                                    type="button"
-                                                    className="secondary-button"
-                                                    disabled={
-                                                        retryingQuestion === question.question_id ||
-                                                        (retryCounts[question.question_id] || 0) >= 2 ||
-                                                        individualRetryTotal >= 10
-                                                    }
-                                                    onClick={() => retryOne(question)}
-                                                >
-                                                    {retryingQuestion === question.question_id
-                                                        ? "Retrying..."
-                                                        : "Retry this question"}
-                                                </button>
-
-                                                {(
-                                                    (retryCounts[question.question_id] || 0) > 0 ||
-                                                    individualRetryTotal >= 10
-                                                ) && (
-                                                    <p className="retry-warning">
-                                                        Limit: 2 retries per question; 10 individual retries per paper.
-                                                        {(retryCounts[question.question_id] || 0) >= 2
-                                                            ? " This question has no retries remaining."
-                                                            : ` ${2 - (retryCounts[question.question_id] || 0)} question retries remaining.`}
-                                                        {individualRetryTotal >= 10
-                                                            ? " The paper has no individual retries remaining."
-                                                            : ""}
-                                                    </p>
+                                                {["MCQ", "TRUE_FALSE", "STATEMENT_MCQ"].includes(question.type) && (
+                                                    <label>
+                                                        Options (one per line)
+                                                        <textarea
+                                                            rows={4}
+                                                            value={(question.options || []).join("\n")}
+                                                            onChange={e => changeQuestion(
+                                                                index,
+                                                                "options",
+                                                                e.target.value.split("\n").map(x => x.trim()).filter(Boolean)
+                                                            )}
+                                                        />
+                                                    </label>
                                                 )}
-                                            </div>
-                                        </article>
-                                    );
-                                })}
 
-                                <div className="paper-retry-card">
-                                    <h2>Retry the entire paper</h2>
-                                    <p className="retry-warning">
-                                        You can regenerate the entire paper once using your cached selected material.
-                                    </p>
-                                    <textarea
-                                        rows={3}
-                                        value={paperFeedback}
-                                        onChange={e => setPaperFeedback(e.target.value)}
-                                        placeholder="Optional feedback for the complete paper..."
-                                    />
-                                    <button
-                                        type="button"
-                                        className="secondary-button"
-                                        disabled={paperRetryCount >= 1 || retryingPaper}
-                                        onClick={retryWholePaper}
-                                    >
-                                        {retryingPaper ? "Regenerating paper..." : "Retry entire paper once"}
-                                    </button>
-                                    {paperRetryCount >= 1 && (
+                                                <div className="form-grid">
+                                                    <label>
+                                                        Correct answer
+                                                        <input
+                                                            value={question.correctAnswer || ""}
+                                                            onChange={e => changeQuestion(index, "correctAnswer", e.target.value)}
+                                                        />
+                                                    </label>
+                                                    <label>
+                                                        Bloom level
+                                                        <select
+                                                            value={question.bloomLevel}
+                                                            onChange={e => changeQuestion(index, "bloomLevel", e.target.value)}
+                                                        >
+                                                            {BLOOM_FIELDS.map(level => <option key={level}>{level}</option>)}
+                                                        </select>
+                                                    </label>
+                                                </div>
+
+                                                {["FILL_BLANK", "SHORT_ANSWER"].includes(question.type) && (
+                                                    <div className="accepted-answers-group">
+                                                        <label>
+                                                            Accepted answers (comma-separated)
+                                                            <input
+                                                                value={(question.acceptedAnswers || []).join(", ")}
+                                                                onChange={e => changeQuestion(
+                                                                    index,
+                                                                    "acceptedAnswers",
+                                                                    e.target.value.split(",").map(x => x.trim()).filter(Boolean)
+                                                                )}
+                                                            />
+                                                        </label>
+                                                        <div className="typo-tolerance-note">
+                                                            <span className="pill pill-teal">Typo Tolerance Active</span>
+                                                            <span>
+                                                                1-letter typo tolerance active during grading (words &ge; 4 characters): e.g., for <code>queue</code>, minor 1-letter typos like <code>queu</code> or <code>queues</code> are accepted automatically.
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                )}
+
+                                                <div className="question-meta-row">
+                                                    <div>
+                                                        <strong>Concept:</strong> {question.concept || "Not specified"}
+                                                    </div>
+                                                    <div>
+                                                        <strong>Source:</strong>{" "}
+                                                        {question.source
+                                                            ? `${(question.source.files || []).join(", ")} · pp. ${(question.source.pages || []).join(", ")}`
+                                                            : "Source metadata unavailable"}
+                                                    </div>
+                                                </div>
+
+                                                <div className="retry-box">
+                                                    <label>
+                                                        Teacher feedback for single-question retry
+                                                        <textarea
+                                                            rows={2}
+                                                            value={feedback[question.question_id] || ""}
+                                                            onChange={e => setFeedback(current => ({
+                                                                ...current,
+                                                                [question.question_id]: e.target.value
+                                                            }))}
+                                                            placeholder="Explain what is incorrect or should be improved..."
+                                                        />
+                                                    </label>
+
+                                                    <button
+                                                        type="button"
+                                                        className="secondary-button"
+                                                        disabled={
+                                                            retryingQuestion === question.question_id ||
+                                                            (retryCounts[question.question_id] || 0) >= 2 ||
+                                                            individualRetryTotal >= 10
+                                                        }
+                                                        onClick={() => retryOne(question)}
+                                                    >
+                                                        {retryingQuestion === question.question_id
+                                                            ? "Retrying..."
+                                                            : "Retry this question"}
+                                                    </button>
+
+                                                    {(
+                                                        (retryCounts[question.question_id] || 0) > 0 ||
+                                                        individualRetryTotal >= 10
+                                                    ) && (
+                                                        <p className="retry-warning">
+                                                            Limit: 2 retries per question; 10 individual retries per paper.
+                                                            {(retryCounts[question.question_id] || 0) >= 2
+                                                                ? " This question has no retries remaining."
+                                                                : ` ${2 - (retryCounts[question.question_id] || 0)} question retries remaining.`}
+                                                            {individualRetryTotal >= 10
+                                                                ? " The paper has no individual retries remaining."
+                                                                : ""}
+                                                        </p>
+                                                    )}
+                                                </div>
+                                            </article>
+                                        );
+                                    })
+                                )}
+
+                                {questions.length > 0 && (
+                                    <div className="paper-retry-card">
+                                        <h2>Retry the entire paper</h2>
                                         <p className="retry-warning">
-                                            The whole-paper retry limit has been reached. No further paper retries are available.
+                                            You can regenerate the entire paper once using your cached selected material.
                                         </p>
-                                    )}
-                                </div>
+                                        <textarea
+                                            rows={3}
+                                            value={paperFeedback}
+                                            onChange={e => setPaperFeedback(e.target.value)}
+                                            placeholder="Optional feedback for the complete paper..."
+                                        />
+                                        <button
+                                            type="button"
+                                            className="secondary-button"
+                                            disabled={paperRetryCount >= 1 || retryingPaper}
+                                            onClick={retryWholePaper}
+                                        >
+                                            {retryingPaper ? "Regenerating paper..." : "Retry entire paper once"}
+                                        </button>
+                                        {paperRetryCount >= 1 && (
+                                            <p className="retry-warning">
+                                                The whole-paper retry limit has been reached. No further paper retries are available.
+                                            </p>
+                                        )}
+                                    </div>
+                                )}
 
                                 {error && <div className="error-box" role="alert">{error}</div>}
                                 {notice && <div className="notice-box">{notice}</div>}
