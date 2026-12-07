@@ -1,14 +1,19 @@
 
+import copy
+import hashlib
+import io
+import json
 import os
 import re
+import traceback
 import uuid
 import random
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Literal
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from agents.concept_agent import ConceptAgent
@@ -17,6 +22,15 @@ from agents.balance_agent import BalanceAgent
 from agents.validation_agent import ValidationAgent
 from services.pdf_service import extract_text_from_pdf, extract_text_from_pdfs
 from services.google_forms_service import GoogleFormsService
+from services.email_service import (
+    generate_student_template_bytes,
+    parse_student_upload,
+    send_student_invitations,
+)
+from services.gradebook_service import (
+    get_gradebook_path,
+    sync_subject_gradebook,
+)
 from services.llm_service import GeminiQuotaError, GeminiTemporaryError
 from services.storage_service import storage_service
 
@@ -103,6 +117,8 @@ class GenerateRequest(BaseModel):
     fill_blank_count: int = 0
     short_answer_count: int = 0
     difficulty: Literal["Low", "Medium", "High"] = "Medium"
+    marks_per_question: Literal[1, 2] = 1
+    special_instructions: str = ""
     bloom_distribution: dict[str, int]
 
 
@@ -153,17 +169,23 @@ class GoogleFormRequest(BaseModel):
     questions: list[QuestionModel]
 
 
+class GradebookSyncRequest(BaseModel):
+    subject: dict
+    students: list[dict] = Field(default_factory=list)
+    exams: list[dict] = Field(default_factory=list)
+
+
 def _save_uploads(uploaded_files):
     if not uploaded_files:
         raise HTTPException(400, "Please upload at least one PDF.")
     if len(uploaded_files) > MAX_FILES:
         raise HTTPException(400, f"Maximum {MAX_FILES} PDF files allowed.")
 
-    paths = []
+    uploads = []
     total = 0
     try:
         for file in uploaded_files:
-            name = file.filename or "upload.pdf"
+            name = os.path.basename(file.filename or "upload.pdf") or "upload.pdf"
             if not name.lower().endswith(".pdf"):
                 raise HTTPException(400, f"Only PDF files are allowed: {name}")
             content = file.file.read()
@@ -178,15 +200,16 @@ def _save_uploads(uploaded_files):
             path = os.path.join(UPLOAD_DIR, f"{uuid.uuid4().hex}.pdf")
             with open(path, "wb") as output:
                 output.write(content)
-            paths.append(path)
-        return paths
+            uploads.append({"path": path, "filename": name})
+        return uploads
     except Exception:
-        _cleanup(paths)
+        _cleanup(uploads)
         raise
 
 
-def _cleanup(paths):
-    for path in paths:
+def _cleanup(uploads):
+    for item in uploads:
+        path = item["path"] if isinstance(item, dict) else item
         try:
             if path and os.path.exists(path):
                 os.remove(path)
@@ -270,6 +293,11 @@ def _validate_counts(request):
     if total < 1:
         raise HTTPException(400, "Request at least one question.")
 
+    if request.marks_per_question == 2 and request.difficulty == "Low":
+        raise HTTPException(
+            400, "2-mark questions require Medium or High difficulty."
+        )
+
     bloom = {
         level: int(request.bloom_distribution.get(level, 0))
         for level in question_agent.BLOOM_LEVELS
@@ -281,17 +309,19 @@ def _validate_counts(request):
     return type_counts, bloom, total
 
 
-def _run_quality_checks(questions, type_counts, bloom):
+def _run_quality_checks(questions, type_counts, bloom, marks_per_question=1):
     balance = balance_agent.check_balance(
         questions=questions,
         expected_bloom_distribution=bloom,
         expected_type_distribution=type_counts
     )
-    validation = validation_agent.validate_questions(questions)
+    validation = validation_agent.validate_questions(
+        questions, expected_marks=marks_per_question
+    )
     return balance, validation
 
 
-def _attach_sources(questions, concept_names, pages):
+def _attach_sources(questions, concept_names, pages, marks_per_question=1):
     fallback_source = {
         "files": sorted({p["file"] for p in pages}),
         "pages": sorted({p["page"] for p in pages})
@@ -309,7 +339,7 @@ def _attach_sources(questions, concept_names, pages):
         question["question_id"] = (
             question.get("question_id") or str(uuid.uuid4())
         )
-        question["marks"] = 1
+        question["marks"] = 2 if int(marks_per_question) == 2 else 1
 
     return questions
 
@@ -328,24 +358,57 @@ def test():
     return {"message": "FastAPI AI service is working"}
 
 
-# STEP 1: Upload, extract and analyse once.
+# STEP 1: Upload, extract and analyse once (with SHA-256 cache reuse).
 @app.post("/api/analyze-material")
 async def analyze_material(files: list[UploadFile] = File(...)):
-    paths = []
+    uploads = []
     try:
-        paths = _save_uploads(files)
+        uploads = _save_uploads(files)
         text, total_pages = extract_text_from_pdfs(
-            paths, max_pages=MAX_COMBINED_PAGES
+            uploads, max_pages=MAX_COMBINED_PAGES
         )
         if not text.strip():
             raise HTTPException(400, "No readable PDF text was extracted.")
 
+        source_files = [item["filename"] for item in uploads]
+        content_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        cached_record = storage_service.find_cached_analysis(
+            content_hash, extracted_text=text
+        )
+
+        if cached_record is not None:
+            graph = copy.deepcopy(cached_record["concept_graph"])
+            cached_text = cached_record["extracted_text"]
+            cached_pages = cached_record.get("total_pdf_pages", total_pages)
+            cached_files = cached_record.get("source_files", source_files)
+            saved = storage_service.create_generation({
+                "content_hash": content_hash,
+                "extracted_text": cached_text,
+                "concept_graph": graph,
+                "total_pdf_pages": cached_pages,
+                "source_files": cached_files,
+                "questions": [],
+                "settings": {},
+                "selected_concept_ids": [],
+                "selected_subtopic_ids": []
+            })
+            return {
+                "success": True,
+                "cached": True,
+                "generation_id": saved["generation_id"],
+                "totalPdfPages": cached_pages,
+                "sourceFiles": saved["source_files"],
+                "conceptGraph": graph,
+                "message": "Loaded cached concept analysis for identical study material."
+            }
+
         graph = concept_agent.extract_concepts(text)
         saved = storage_service.create_generation({
+            "content_hash": content_hash,
             "extracted_text": text,
             "concept_graph": graph,
             "total_pdf_pages": total_pages,
-            "source_files": [f.filename for f in files],
+            "source_files": source_files,
             "questions": [],
             "settings": {},
             "selected_concept_ids": [],
@@ -353,6 +416,7 @@ async def analyze_material(files: list[UploadFile] = File(...)):
         })
         return {
             "success": True,
+            "cached": False,
             "generation_id": saved["generation_id"],
             "totalPdfPages": total_pages,
             "sourceFiles": saved["source_files"],
@@ -361,13 +425,16 @@ async def analyze_material(files: list[UploadFile] = File(...)):
         }
     except HTTPException:
         raise
-    except (GeminiQuotaError, GeminiTemporaryError):
+    except (GeminiQuotaError, GeminiTemporaryError) as exc:
+        traceback.print_exc()
+        print("Material analysis Gemini error:", exc)
         raise
     except Exception as exc:
+        traceback.print_exc()
         print("Material analysis error:", exc)
         raise HTTPException(500, str(exc))
     finally:
-        _cleanup(paths)
+        _cleanup(uploads)
 
 
 # STEP 2: Search cached material and assess evidence.
@@ -444,76 +511,98 @@ def add_concept(request: AddConceptRequest):
 # STEP 3: Generate from teacher-selected concepts only.
 @app.post("/api/generate-questions")
 def generate_questions(request: GenerateRequest):
-    record = _get_record(request.generation_id)
-    type_counts, bloom, total = _validate_counts(request)
+    try:
+        record = _get_record(request.generation_id)
+        type_counts, bloom, total = _validate_counts(request)
 
-    selected_text, concepts, pages, names = _selected_text(
-        record,
-        request.selected_concept_ids,
-        request.selected_subtopic_ids
-    )
+        selected_text, concepts, pages, names = _selected_text(
+            record,
+            request.selected_concept_ids,
+            request.selected_subtopic_ids
+        )
 
-    questions = question_agent.generate_questions(
-        text=selected_text,
-        mcq_count=type_counts["MCQ"],
-        true_false_count=type_counts["TRUE_FALSE"],
-        statement_mcq_count=type_counts["STATEMENT_MCQ"],
-        fill_blank_count=type_counts["FILL_BLANK"],
-        short_answer_count=type_counts["SHORT_ANSWER"],
-        difficulty=request.difficulty,
-        bloom_distribution=bloom,
-        concept_graph={"selected_concepts": names}
-    )
+        questions = question_agent.generate_questions(
+            text=selected_text,
+            mcq_count=type_counts["MCQ"],
+            true_false_count=type_counts["TRUE_FALSE"],
+            statement_mcq_count=type_counts["STATEMENT_MCQ"],
+            fill_blank_count=type_counts["FILL_BLANK"],
+            short_answer_count=type_counts["SHORT_ANSWER"],
+            difficulty=request.difficulty,
+            bloom_distribution=bloom,
+            concept_graph={"selected_concepts": names},
+            marks_per_question=request.marks_per_question,
+            special_instructions=request.special_instructions,
+        )
 
-    questions = _attach_sources(questions, names, pages)
-    random.shuffle(questions)
-    for number, question in enumerate(questions, 1):
-        question["number"] = number
+        questions = _attach_sources(
+            questions, names, pages, marks_per_question=request.marks_per_question
+        )
+        random.shuffle(questions)
+        for number, question in enumerate(questions, 1):
+            question["number"] = number
 
-    balance, validation = _run_quality_checks(questions, type_counts, bloom)
-    if not balance.get("valid") or not validation.get("valid"):
+        balance, validation = _run_quality_checks(
+            questions,
+            type_counts,
+            bloom,
+            marks_per_question=request.marks_per_question,
+        )
+        if not balance.get("valid") or not validation.get("valid"):
+            return {
+                "success": False,
+                "generation_id": request.generation_id,
+                "message": "Generated questions did not pass local quality checks. Review the reported issues.",
+                "balance": balance,
+                "validation": validation,
+                "questions": questions
+            }
+
+        storage_service.update_generation(request.generation_id, {
+            "questions": questions,
+            "settings": {
+                "type_counts": type_counts,
+                "bloom_distribution": bloom,
+                "difficulty": request.difficulty,
+                "marks_per_question": request.marks_per_question,
+                "special_instructions": request.special_instructions,
+                "total_questions": total
+            },
+            "selected_concept_ids": request.selected_concept_ids,
+            "selected_subtopic_ids": request.selected_subtopic_ids,
+            "selected_source_text": selected_text,
+            "selected_source_pages": pages,
+            "selected_concept_names": names,
+            "status": "questions_generated"
+        })
+
         return {
-            "success": False,
+            "success": True,
             "generation_id": request.generation_id,
-            "message": "Generated questions did not pass local quality checks. Review the reported issues.",
+            "message": "Questions generated and validated.",
+            "totalQuestions": len(questions),
+            "totalPdfPages": record["total_pdf_pages"],
+            "conceptGraph": record["concept_graph"],
+            "questions": questions,
             "balance": balance,
             "validation": validation,
-            "questions": questions
+            "pipeline": {
+                "agent1_concept_graph": "completed",
+                "agent2_question_generation": "completed",
+                "agent3_balance_check": "passed",
+                "agent4_validation": "passed"
+            }
         }
-
-    storage_service.update_generation(request.generation_id, {
-        "questions": questions,
-        "settings": {
-            "type_counts": type_counts,
-            "bloom_distribution": bloom,
-            "difficulty": request.difficulty,
-            "total_questions": total
-        },
-        "selected_concept_ids": request.selected_concept_ids,
-        "selected_subtopic_ids": request.selected_subtopic_ids,
-        "selected_source_text": selected_text,
-        "selected_source_pages": pages,
-        "selected_concept_names": names,
-        "status": "questions_generated"
-    })
-
-    return {
-        "success": True,
-        "generation_id": request.generation_id,
-        "message": "Questions generated and validated.",
-        "totalQuestions": len(questions),
-        "totalPdfPages": record["total_pdf_pages"],
-        "conceptGraph": record["concept_graph"],
-        "questions": questions,
-        "balance": balance,
-        "validation": validation,
-        "pipeline": {
-            "agent1_concept_graph": "completed",
-            "agent2_question_generation": "completed",
-            "agent3_balance_check": "passed",
-            "agent4_validation": "passed"
-        }
-    }
+    except HTTPException:
+        raise
+    except (GeminiQuotaError, GeminiTemporaryError):
+        raise
+    except ValueError as exc:
+        print("Question generation validation error:", exc)
+        raise HTTPException(422, str(exc))
+    except Exception as exc:
+        print("Question generation error:", exc)
+        raise HTTPException(500, str(exc))
 
 
 # STEP 3: Replace one question using only its saved source pages.
@@ -528,13 +617,6 @@ def retry_question(request: QuestionRetryRequest):
     )
     if index is None:
         raise HTTPException(404, "Question not found in this paper.")
-
-    try:
-        retry_info = storage_service.reserve_question_retry(
-            request.generation_id, request.question_id
-        )
-    except ValueError as exc:
-        raise HTTPException(429, str(exc))
 
     original = questions[index]
     question_source = original.get("source") or {}
@@ -554,139 +636,214 @@ def retry_question(request: QuestionRetryRequest):
             "The question cannot be retried safely."
         )
 
-    source_text = "\n\n".join(
-        f"--- File: {page['file']} | Page {page['page']} ---\n{page['text']}"
-        for page in matching_pages
-    )
-
-    type_key = original["type"]
-    bloom_key = original["bloomLevel"]
-    counts = {t: int(t == type_key) for t in question_agent.QUESTION_TYPES}
-    bloom = {b: int(b == bloom_key) for b in question_agent.BLOOM_LEVELS}
-
-    replacement_list = question_agent.generate_questions(
-        text=source_text,
-        mcq_count=counts["MCQ"],
-        true_false_count=counts["TRUE_FALSE"],
-        statement_mcq_count=counts["STATEMENT_MCQ"],
-        fill_blank_count=counts["FILL_BLANK"],
-        short_answer_count=counts["SHORT_ANSWER"],
-        difficulty=original.get("difficulty", "Medium"),
-        bloom_distribution=bloom,
-        concept_graph={"selected_concepts": [original.get("concept", "")]},
-        retry_reason=(
-            "Replace this previous question; do not repeat it.\n"
-            f"Previous question: {original['question']}\n"
-            f"Teacher feedback: {request.feedback}"
+    try:
+        retry_info = storage_service.reserve_question_retry(
+            request.generation_id, request.question_id
         )
-    )
-    replacement = replacement_list[0]
-    replacement["question_id"] = request.question_id
-    replacement["source"] = original.get("source")
-    replacement["number"] = original.get("number")
-    replacement["marks"] = 1
+    except ValueError as exc:
+        raise HTTPException(429, str(exc))
 
-    questions[index] = replacement
-    storage_service.update_generation(request.generation_id, {
-        "questions": questions
-    })
+    try:
+        source_text = "\n\n".join(
+            f"--- File: {page['file']} | Page {page['page']} ---\n{page['text']}"
+            for page in matching_pages
+        )
 
-    return {
-        "success": True,
-        "question": replacement,
-        "questions": questions,
-        "retry": retry_info
-    }
+        settings = record.get("settings", {})
+        marks_per_question = 2 if int(
+            original.get("marks") or settings.get("marks_per_question", 1)
+        ) == 2 else 1
+        special_instructions = settings.get("special_instructions", "")
+
+        type_key = original["type"]
+        bloom_key = original["bloomLevel"]
+        counts = {t: int(t == type_key) for t in question_agent.QUESTION_TYPES}
+        bloom = {b: int(b == bloom_key) for b in question_agent.BLOOM_LEVELS}
+
+        replacement_list = question_agent.generate_questions(
+            text=source_text,
+            mcq_count=counts["MCQ"],
+            true_false_count=counts["TRUE_FALSE"],
+            statement_mcq_count=counts["STATEMENT_MCQ"],
+            fill_blank_count=counts["FILL_BLANK"],
+            short_answer_count=counts["SHORT_ANSWER"],
+            difficulty=original.get("difficulty", "Medium"),
+            bloom_distribution=bloom,
+            concept_graph={"selected_concepts": [original.get("concept", "")]},
+            retry_reason=(
+                "Replace this previous question; do not repeat it.\n"
+                "Write a standalone university exam question with no meta-references "
+                "to the study material, text, passage, slides, or notes.\n"
+                f"Previous question: {original['question']}\n"
+                f"Teacher feedback: {request.feedback}"
+            ),
+            marks_per_question=marks_per_question,
+            special_instructions=special_instructions,
+        )
+        replacement = replacement_list[0]
+        replacement["question_id"] = request.question_id
+        replacement["source"] = original.get("source")
+        replacement["number"] = original.get("number")
+        replacement["marks"] = marks_per_question
+
+        questions[index] = replacement
+        storage_service.update_generation(request.generation_id, {
+            "questions": questions
+        })
+
+        return {
+            "success": True,
+            "question": replacement,
+            "questions": questions,
+            "retry": retry_info
+        }
+    except HTTPException:
+        storage_service.release_question_retry(
+            request.generation_id, request.question_id
+        )
+        raise
+    except (GeminiQuotaError, GeminiTemporaryError):
+        storage_service.release_question_retry(
+            request.generation_id, request.question_id
+        )
+        raise
+    except ValueError as exc:
+        storage_service.release_question_retry(
+            request.generation_id, request.question_id
+        )
+        print("Question retry validation error:", exc)
+        raise HTTPException(422, str(exc))
+    except Exception as exc:
+        storage_service.release_question_retry(
+            request.generation_id, request.question_id
+        )
+        print("Question retry error:", exc)
+        raise HTTPException(500, str(exc))
 
 
 # STEP 3: Regenerate the whole paper once, using cached selected material.
 @app.post("/api/retry-paper")
 def retry_paper(request: PaperRetryRequest):
     record = _get_record(request.generation_id)
+    settings = record.get("settings", {})
+    if not settings:
+        raise HTTPException(409, "Generation settings are missing.")
+
     try:
         retry_info = storage_service.reserve_paper_retry(request.generation_id)
     except ValueError as exc:
         raise HTTPException(429, str(exc))
 
-    settings = record.get("settings", {})
-    if not settings:
-        raise HTTPException(409, "Generation settings are missing.")
+    try:
+        source_text = record.get("selected_source_text", "")
+        pages = record.get("selected_source_pages", [])
+        names = record.get("selected_concept_names", [])
+        counts = settings["type_counts"]
+        bloom = settings["bloom_distribution"]
+        marks_per_question = 2 if int(settings.get("marks_per_question", 1)) == 2 else 1
+        special_instructions = settings.get("special_instructions", "")
 
-    source_text = record.get("selected_source_text", "")
-    pages = record.get("selected_source_pages", [])
-    names = record.get("selected_concept_names", [])
-    counts = settings["type_counts"]
-    bloom = settings["bloom_distribution"]
+        questions = question_agent.generate_questions(
+            text=source_text,
+            mcq_count=counts["MCQ"],
+            true_false_count=counts["TRUE_FALSE"],
+            statement_mcq_count=counts["STATEMENT_MCQ"],
+            fill_blank_count=counts["FILL_BLANK"],
+            short_answer_count=counts["SHORT_ANSWER"],
+            difficulty=settings["difficulty"],
+            bloom_distribution=bloom,
+            concept_graph={"selected_concepts": names},
+            retry_reason=request.feedback,
+            marks_per_question=marks_per_question,
+            special_instructions=special_instructions,
+        )
+        questions = _attach_sources(
+            questions, names, pages, marks_per_question=marks_per_question
+        )
+        random.shuffle(questions)
+        for number, question in enumerate(questions, 1):
+            question["number"] = number
 
-    questions = question_agent.generate_questions(
-        text=source_text,
-        mcq_count=counts["MCQ"],
-        true_false_count=counts["TRUE_FALSE"],
-        statement_mcq_count=counts["STATEMENT_MCQ"],
-        fill_blank_count=counts["FILL_BLANK"],
-        short_answer_count=counts["SHORT_ANSWER"],
-        difficulty=settings["difficulty"],
-        bloom_distribution=bloom,
-        concept_graph={"selected_concepts": names},
-        retry_reason=request.feedback
-    )
-    questions = _attach_sources(questions, names, pages)
-    random.shuffle(questions)
-    for number, question in enumerate(questions, 1):
-        question["number"] = number
+        balance, validation = _run_quality_checks(
+            questions, counts, bloom, marks_per_question=marks_per_question
+        )
+        storage_service.update_generation(request.generation_id, {
+            "questions": questions,
+            "status": "questions_generated"
+        })
 
-    balance, validation = _run_quality_checks(questions, counts, bloom)
-    storage_service.update_generation(request.generation_id, {
-        "questions": questions,
-        "status": "questions_generated"
-    })
-
-    return {
-        "success": True,
-        "generation_id": request.generation_id,
-        "questions": questions,
-        "balance": balance,
-        "validation": validation,
-        "retry": retry_info
-    }
+        return {
+            "success": True,
+            "generation_id": request.generation_id,
+            "questions": questions,
+            "balance": balance,
+            "validation": validation,
+            "retry": retry_info
+        }
+    except HTTPException:
+        storage_service.release_paper_retry(request.generation_id)
+        raise
+    except (GeminiQuotaError, GeminiTemporaryError):
+        storage_service.release_paper_retry(request.generation_id)
+        raise
+    except ValueError as exc:
+        storage_service.release_paper_retry(request.generation_id)
+        print("Paper retry validation error:", exc)
+        raise HTTPException(422, str(exc))
+    except Exception as exc:
+        storage_service.release_paper_retry(request.generation_id)
+        print("Paper retry error:", exc)
+        raise HTTPException(500, str(exc))
 
 
 # Legacy endpoint retained for older single-PDF callers.
 @app.post("/api/build-concepts")
 async def build_concepts(file: UploadFile = File(...)):
-    paths = []
+    uploads = []
     try:
-        paths = _save_uploads([file])
-        text = extract_text_from_pdf(paths[0])
+        uploads = _save_uploads([file])
+        text = extract_text_from_pdf(
+            uploads[0]["path"],
+            display_name=uploads[0]["filename"]
+        )
         graph = concept_agent.extract_concepts(text)
         return {"success": True, "conceptGraph": graph}
     finally:
-        _cleanup(paths)
+        _cleanup(uploads)
 
 
 # Existing Google Forms deployment endpoint retained.
 @app.post("/api/deploy-google-form")
 def deploy_google_form(request: GoogleFormRequest):
-    if not request.title.strip():
-        raise HTTPException(400, "Google Form title is required.")
-    if not request.questions:
-        raise HTTPException(400, "At least one question is required.")
+    try:
+        if not request.title.strip():
+            raise HTTPException(400, "Google Form title is required.")
+        if not request.questions:
+            raise HTTPException(400, "At least one question is required.")
 
-    questions = [q.model_dump() for q in request.questions]
-    for q in questions:
-        q["marks"] = 1
+        questions = [q.model_dump() for q in request.questions]
+        for q in questions:
+            q["marks"] = 2 if q.get("marks") == 2 else 1
 
-    service = GoogleFormsService()
-    result = service.deploy_quiz(
-        title=request.title.strip(),
-        questions=questions,
-        description=request.description
-    )
-    return {
-        "success": True,
-        "message": "Google Form quiz created successfully.",
-        "form": result
-    }
+        service = GoogleFormsService()
+        result = service.deploy_quiz(
+            title=request.title.strip(),
+            questions=questions,
+            description=request.description
+        )
+        return {
+            "success": True,
+            "message": "Google Form quiz created successfully.",
+            "form": result
+        }
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        traceback.print_exc()
+        raise HTTPException(422, str(exc))
+    except Exception as exc:
+        traceback.print_exc()
+        raise HTTPException(500, str(exc))
 
 @app.get("/api/generation/{generation_id}")
 def get_generation_status(generation_id: str):
@@ -701,3 +858,146 @@ def get_generation_status(generation_id: str):
         "paper_retry_count": record.get("paper_retry_count", 0),
         "status": record.get("status")
     }
+
+
+# ============================================================
+# FEATURE 1: STUDENT TEMPLATE & BULK IMPORT + INVITATIONS
+# ============================================================
+
+@app.get("/api/subjects/student-template")
+def download_student_template():
+    content = generate_student_template_bytes()
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": 'attachment; filename="student_import_template.xlsx"'
+        },
+    )
+
+
+@app.post("/api/subjects/import-students")
+async def import_students(
+    file: UploadFile = File(...),
+    subject_name: str = Form(""),
+    course_code: str = Form(""),
+    degree: str = Form(""),
+    academic_year: str = Form(""),
+    expiry_date: str = Form(""),
+    existing_emails: str = Form("[]"),
+    send_invites: bool = Form(True),
+):
+    try:
+        if expiry_date.strip():
+            try:
+                exp = date.fromisoformat(expiry_date.strip())
+                if exp < date.today():
+                    raise HTTPException(
+                        400,
+                        "Cannot import students into an expired subject.",
+                    )
+            except ValueError:
+                pass
+
+        try:
+            parsed_existing = json.loads(existing_emails or "[]")
+            if not isinstance(parsed_existing, list):
+                parsed_existing = []
+        except json.JSONDecodeError:
+            parsed_existing = []
+
+        filename = os.path.basename(file.filename or "")
+        ext = os.path.splitext(filename)[1].lower()
+        if ext not in (".xlsx", ".xlsm", ".csv"):
+            raise HTTPException(
+                400,
+                "Unsupported file format. Please upload an .xlsx or .csv file.",
+            )
+
+        content = await file.read()
+        if not content:
+            raise HTTPException(400, "The uploaded spreadsheet is empty.")
+        if len(content) > 10 * 1024 * 1024:
+            raise HTTPException(400, "Spreadsheet exceeds 10 MB limit.")
+
+        parsed = parse_student_upload(
+            filename=filename,
+            file_bytes=content,
+            existing_emails=parsed_existing,
+        )
+
+        added_students = parsed["addedStudents"]
+        if send_invites:
+            email_report = send_student_invitations(
+                {
+                    "name": subject_name,
+                    "courseCode": course_code,
+                    "degree": degree,
+                    "academicYear": academic_year,
+                },
+                added_students,
+            )
+        else:
+            email_report = {
+                "configured": True,
+                "sent": 0,
+                "failed": [],
+                "message": "Email invitations skipped.",
+            }
+
+        return {
+            "success": True,
+            "addedStudents": added_students,
+            "skippedCount": parsed["skippedCount"],
+            "invalidRows": parsed["invalidRows"],
+            "emailReport": email_report,
+        }
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:
+        traceback.print_exc()
+        raise HTTPException(500, str(exc))
+
+
+# ============================================================
+# FEATURE 2: MASTER GRADEBOOK SYNC & EXCEL DOWNLOAD
+# ============================================================
+
+@app.post("/api/results/sync-gradebook")
+def sync_gradebook(request: GradebookSyncRequest):
+    try:
+        return sync_subject_gradebook(
+            subject=request.subject,
+            students=request.students,
+            exams=request.exams,
+        )
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:
+        traceback.print_exc()
+        raise HTTPException(500, str(exc))
+
+
+@app.get("/api/results/download-gradebook/{subject_key}")
+def download_gradebook(subject_key: str):
+    try:
+        file_path = get_gradebook_path(subject_key)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+    if not os.path.exists(file_path):
+        raise HTTPException(
+            404,
+            "Master gradebook not found yet. Sync marks from Google Forms first.",
+        )
+
+    filename = os.path.basename(file_path)
+    return FileResponse(
+        path=file_path,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename=filename,
+    )

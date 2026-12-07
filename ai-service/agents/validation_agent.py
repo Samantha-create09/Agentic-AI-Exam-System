@@ -1,3 +1,6 @@
+import re
+
+
 class ValidationAgent:
 
     ALLOWED_TYPES = {
@@ -30,7 +33,10 @@ class ValidationAgent:
         "Statement I is false, but Statement II is true."
     ]
 
-    def validate_questions(self, questions):
+    def validate_questions(self, questions, expected_marks=1):
+        expected_marks = int(expected_marks)
+        if expected_marks not in {1, 2}:
+            raise ValueError("expected_marks must be 1 or 2.")
 
         issues = []
         seen_questions = set()
@@ -88,11 +94,11 @@ class ValidationAgent:
             # MARKS
             # ================================================
 
-            if question.get("marks") != 1:
+            if question.get("marks") not in {1, 2} or question.get("marks") != expected_marks:
 
                 issues.append({
                     "question": number,
-                    "issue": "Question must have exactly 1 mark"
+                    "issue": f"Question must have exactly {expected_marks} mark{'s' if expected_marks != 1 else ''}"
                 })
 
             # ================================================
@@ -261,6 +267,24 @@ class ValidationAgent:
                 correct_answer = str(
                     question.get("correctAnswer", "")
                 ).strip()
+
+                if "___" not in question_text:
+
+                    issues.append({
+                        "question": number,
+                        "issue": "Fill-in-the-blank question must contain a blank (at least ___)"
+                    })
+
+                if correct_answer and re.search(
+                    rf"(?<!\w){re.escape(correct_answer)}(?!\w)",
+                    question_text,
+                    re.IGNORECASE
+                ):
+
+                    issues.append({
+                        "question": number,
+                        "issue": "Fill-in-the-blank question must not include the answer verbatim"
+                    })
 
                 if not correct_answer:
 

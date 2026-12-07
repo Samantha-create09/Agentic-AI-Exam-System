@@ -1,4 +1,3 @@
-
 import {
     BrowserRouter,
     Routes,
@@ -8,8 +7,8 @@ import {
 
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
+import Subjects from "./pages/Subjects";
 import CreateExam from "./pages/CreateExam";
-import UploadMaterial from "./pages/UploadMaterial";
 import GenerateQuestions from "./pages/GenerateQuestions";
 import SelectConcepts from "./pages/SelectConcepts";
 import ReviewQuestions from "./pages/ReviewQuestions";
@@ -22,8 +21,12 @@ function App() {
             <Routes>
                 <Route path="/" element={<Login />} />
                 <Route path="/dashboard" element={<Dashboard />} />
+                <Route path="/subjects" element={<Subjects />} />
                 <Route path="/create-exam" element={<CreateExam />} />
-                <Route path="/upload-material" element={<UploadMaterial />} />
+                <Route
+                    path="/upload-material"
+                    element={<Navigate to="/generate-questions" replace />}
+                />
                 <Route path="/generate-questions" element={<GenerateQuestions />} />
                 <Route path="/select-concepts" element={<SelectConcepts />} />
                 <Route path="/review-questions" element={<ReviewQuestions />} />

@@ -1,4 +1,5 @@
 
+import hashlib
 import json
 import os
 import tempfile
@@ -78,6 +79,43 @@ class StorageService:
         with self.lock:
             return self._read()["generations"].get(generation_id)
 
+    def find_cached_analysis(self, content_hash, extracted_text=None):
+        if not content_hash and not extracted_text:
+            return None
+        with self.lock:
+            data = self._read()
+            generations = data["generations"].values()
+            matches = []
+            backfilled = False
+
+            for record in generations:
+                rec_text = record.get("extracted_text")
+                graph = record.get("concept_graph")
+                if not rec_text or not isinstance(graph, dict) or "concepts" not in graph:
+                    continue
+
+                rec_hash = record.get("content_hash")
+                if not rec_hash:
+                    rec_hash = hashlib.sha256(rec_text.encode("utf-8")).hexdigest()
+                    if (content_hash and rec_hash == content_hash) or (
+                        extracted_text and rec_text == extracted_text
+                    ):
+                        record["content_hash"] = rec_hash
+                        backfilled = True
+
+                if (content_hash and rec_hash == content_hash) or (
+                    extracted_text and rec_text == extracted_text
+                ):
+                    matches.append(record)
+
+            if backfilled:
+                self._write(data)
+
+            if not matches:
+                return None
+            matches.sort(key=lambda r: r.get("updated_at", ""), reverse=True)
+            return matches[0]
+
     def update_generation(self, generation_id, updates):
         with self.lock:
             data = self._read()
@@ -117,6 +155,26 @@ class StorageService:
                 "paper_individual_retries_remaining": 9 - total,
             }
 
+    def release_question_retry(self, generation_id, question_id):
+        with self.lock:
+            data = self._read()
+            record = data["generations"].get(generation_id)
+            if not record:
+                return None
+
+            counts = record.setdefault("individual_retry_counts", {})
+            per_question = int(counts.get(question_id, 0))
+            if per_question > 0:
+                counts[question_id] = per_question - 1
+
+            total = int(record.get("individual_retry_total", 0))
+            if total > 0:
+                record["individual_retry_total"] = total - 1
+
+            record["updated_at"] = self.now()
+            self._write(data)
+            return record
+
     def reserve_paper_retry(self, generation_id):
         with self.lock:
             data = self._read()
@@ -130,6 +188,20 @@ class StorageService:
             record["updated_at"] = self.now()
             self._write(data)
             return {"paper_retry_count": 1, "paper_retries_remaining": 0}
+
+    def release_paper_retry(self, generation_id):
+        with self.lock:
+            data = self._read()
+            record = data["generations"].get(generation_id)
+            if not record:
+                return None
+
+            current = int(record.get("paper_retry_count", 0))
+            if current > 0:
+                record["paper_retry_count"] = current - 1
+            record["updated_at"] = self.now()
+            self._write(data)
+            return record
 
 
 storage_service = StorageService()
