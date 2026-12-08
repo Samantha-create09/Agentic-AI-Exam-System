@@ -46,6 +46,16 @@ function AddStudent() {
   const [importing, setImporting] = useState(false);
   const [importSummary, setImportSummary] = useState(null);
 
+  const [classroomCourses, setClassroomCourses] = useState([]);
+  const [loadingClassrooms, setLoadingClassrooms] = useState(false);
+  const [selectedCourseId, setSelectedCourseId] = useState(() => {
+    const loaded = loadSubjects();
+    return loaded[0]?.classroomCourseId || "";
+  });
+  const [classroomImporting, setClassroomImporting] = useState(false);
+  const [classroomError, setClassroomError] = useState("");
+  const [classroomSummary, setClassroomSummary] = useState(null);
+
   const [visibleStudentsCount, setVisibleStudentsCount] =
     useState(STUDENTS_PER_PAGE);
   const [studentError, setStudentError] = useState("");
@@ -123,7 +133,112 @@ function AddStudent() {
     setStudentError("");
     setImportError("");
     setImportSummary(null);
+    setClassroomError("");
+    setClassroomSummary(null);
+    const nextSubj = subjects.find((s) => s.id === nextId);
+    setSelectedCourseId(
+      nextSubj?.classroomCourseId || classroomCourses[0]?.id || ""
+    );
     setNotice("");
+  }
+
+  async function handleLoadClassrooms() {
+    setClassroomError("");
+    setLoadingClassrooms(true);
+    try {
+      const response = await fetch(`${API_URL}/api/classroom/courses`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(
+          data.message || data.detail || "Could not load Google Classroom courses."
+        );
+      }
+      const list = Array.isArray(data.courses) ? data.courses : [];
+      setClassroomCourses(list);
+      if (!selectedCourseId && list.length > 0) {
+        setSelectedCourseId(
+          selectedSubject?.classroomCourseId || list[0].id
+        );
+      }
+    } catch (err) {
+      setClassroomError(err.message || "Could not load Google Classroom courses.");
+    } finally {
+      setLoadingClassrooms(false);
+    }
+  }
+
+  async function handleClassroomImport(event) {
+    event.preventDefault();
+    setClassroomError("");
+    setClassroomSummary(null);
+    setNotice("");
+
+    if (!selectedSubject) {
+      setClassroomError("Select a subject first.");
+      return;
+    }
+    if (selectedExpired) {
+      setClassroomError("Cannot import students into an expired subject.");
+      return;
+    }
+    if (!selectedCourseId) {
+      setClassroomError("Load and select a Google Classroom course first.");
+      return;
+    }
+
+    setClassroomImporting(true);
+    try {
+      const response = await fetch(`${API_URL}/api/classroom/import-students`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          course_id: selectedCourseId,
+          subject_name: selectedSubject.name,
+          course_code: selectedSubject.courseCode || "",
+          degree: selectedSubject.degree || "",
+          academic_year: selectedSubject.academicYear || "",
+          expiry_date: selectedSubject.expiryDate || "",
+          existing_emails: (selectedSubject.students || []).map((s) => s.email),
+          send_notifications: true,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(
+          data.message || data.detail || "Google Classroom import failed."
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      const imported = (data.addedStudents || []).map((st) => ({
+        id: createClientId(),
+        rollNo: st.rollNo || "",
+        name: st.name || st.email.split("@")[0],
+        email: st.email,
+        status: st.status || "Enrolled",
+        invitedAt: st.invitedAt || nowIso,
+      }));
+
+      if (imported.length > 0) {
+        const next = subjects.map((subj) =>
+          subj.id === selectedSubject.id
+            ? { ...subj, students: [...imported, ...(subj.students || [])] }
+            : subj
+        );
+        updateSubjects(next);
+      }
+
+      setClassroomSummary({
+        importedCount: imported.length,
+        skippedCount: data.skippedCount || 0,
+        missingEmailCount: data.missingEmailCount || 0,
+        emailReport: data.emailReport || null,
+      });
+    } catch (err) {
+      setClassroomError(err.message || "Google Classroom import failed.");
+    } finally {
+      setClassroomImporting(false);
+    }
   }
 
   function handleAddStudent(event) {
@@ -529,13 +644,123 @@ function AddStudent() {
                     </div>
                   )}
                 </section>
+
+                {/* 03: Import from Google Classroom */}
+                <section className="workflow-card student-entry-card classroom-import-card">
+                  <div className="section-title-row">
+                    <span className="section-number">03</span>
+                    <h2>Import from Google Classroom</h2>
+                  </div>
+
+                  <p className="workflow-step" style={{ marginTop: 0, marginBottom: "14px" }}>
+                    Fetch the live roster from any Google Classroom course you teach.
+                    Duplicates are skipped automatically.
+                  </p>
+
+                  <div className="classroom-load-row">
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={handleLoadClassrooms}
+                      disabled={loadingClassrooms || selectedExpired}
+                    >
+                      {loadingClassrooms
+                        ? "Loading Classrooms..."
+                        : "Load Google Classrooms"}
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleClassroomImport} className="subject-panel-form">
+                    <label>
+                      Google Classroom Course
+                      <select
+                        value={selectedCourseId}
+                        onChange={(e) => setSelectedCourseId(e.target.value)}
+                        disabled={selectedExpired || classroomImporting}
+                      >
+                        <option value="">Select a Classroom course...</option>
+                        {selectedSubject?.classroomCourseId &&
+                          !classroomCourses.some(
+                            (cr) => cr.id === selectedSubject.classroomCourseId
+                          ) && (
+                            <option value={selectedSubject.classroomCourseId}>
+                              {selectedSubject.classroomCourseName ||
+                                selectedSubject.classroomCourseId}{" "}
+                              (Linked)
+                            </option>
+                          )}
+                        {classroomCourses.map((cr) => (
+                          <option key={cr.id} value={cr.id}>
+                            {cr.name}
+                            {cr.section ? ` (${cr.section})` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    {classroomError && (
+                      <div className="error-box" role="alert">
+                        {classroomError}
+                      </div>
+                    )}
+
+                    {classroomSummary && (
+                      <div className="import-result-stack">
+                        <div className="notice-box" style={{ marginTop: "12px" }}>
+                          Imported {classroomSummary.importedCount} student
+                          {classroomSummary.importedCount === 1 ? "" : "s"} from Google
+                          Classroom · {classroomSummary.skippedCount} duplicate
+                          {classroomSummary.skippedCount === 1 ? "" : "s"} skipped
+                          {classroomSummary.emailReport?.configured
+                            ? ` · ${classroomSummary.emailReport.sent} email${
+                                classroomSummary.emailReport.sent === 1 ? "" : "s"
+                              } sent`
+                            : ""}
+                        </div>
+
+                        {classroomSummary.missingEmailCount > 0 && (
+                          <div className="amber-notice-box">
+                            {classroomSummary.missingEmailCount} Classroom profile(s) did not
+                            expose a valid email address and were skipped.
+                          </div>
+                        )}
+
+                        {classroomSummary.emailReport &&
+                          !classroomSummary.emailReport.configured &&
+                          classroomSummary.importedCount > 0 && (
+                            <div className="amber-notice-box">
+                              {classroomSummary.emailReport.message}
+                            </div>
+                          )}
+                      </div>
+                    )}
+
+                    <div className="workflow-actions subject-panel-actions">
+                      <span />
+                      <button
+                        type="submit"
+                        className="primary-button"
+                        disabled={
+                          !selectedSubject ||
+                          selectedExpired ||
+                          classroomImporting ||
+                          !selectedCourseId
+                        }
+                      >
+                        {classroomImporting
+                          ? "Fetching Students..."
+                          : "Fetch Students from Classroom"}
+                      </button>
+                    </div>
+                  </form>
+                </section>
               </div>
 
               {/* Bottom full-width section: Enrolled Students Roster */}
               <section className="workflow-card">
                 <div className="section-heading">
                   <div className="section-title-row" style={{ marginBottom: 0 }}>
-                    <span className="section-number">03</span>
+                    <span className="section-number">04</span>
                     <h2>Enrolled Students Roster ({sortedStudents.length})</h2>
                   </div>
                   {selectedSubject && (

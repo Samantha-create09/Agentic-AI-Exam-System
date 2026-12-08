@@ -132,12 +132,18 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
     [positioned]
   );
 
-  const linePathD = useMemo(() => {
-    if (scoredPoints.length < 2) return "";
+  const zeroY = padTop + plotH;
+
+  const linePointsAttr = useMemo(() => {
+    if (scoredPoints.length === 0) return "";
+    if (scoredPoints.length === 1) {
+      const p0 = scoredPoints[0];
+      return `${padLeft.toFixed(2)},${zeroY.toFixed(2)} ${p0.x.toFixed(2)},${p0.y.toFixed(2)}`;
+    }
     return scoredPoints
-      .map((pt, idx) => `${idx === 0 ? "M" : "L"} ${pt.x.toFixed(2)} ${pt.y.toFixed(2)}`)
+      .map((pt) => `${pt.x.toFixed(2)},${pt.y.toFixed(2)}`)
       .join(" ");
-  }, [scoredPoints]);
+  }, [scoredPoints, padLeft, zeroY]);
 
   const activePoint = hoveredIdx !== null ? positioned[hoveredIdx] : null;
   const angleLabels = points.length > 5;
@@ -191,6 +197,17 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
                   orient="auto-start-reverse"
                 >
                   <path d="M 0 1 L 10 5 L 0 9 z" fill="#374151" />
+                </marker>
+                <marker
+                  id="lineArrow"
+                  viewBox="0 0 10 10"
+                  refX="7"
+                  refY="5"
+                  markerWidth="5.5"
+                  markerHeight="5.5"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#38B2AC" />
                 </marker>
               </defs>
 
@@ -272,14 +289,16 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
               />
 
               {/* Connected Turquoise Line rendered behind circular markers */}
-              {linePathD && (
-                <path
-                  d={linePathD}
+              {linePointsAttr && (
+                <polyline
+                  points={linePointsAttr}
                   fill="none"
                   stroke="#38B2AC"
                   strokeWidth="4.5"
                   strokeLinecap="round"
                   strokeLinejoin="round"
+                  markerEnd="url(#lineArrow)"
+                  style={{ stroke: "#38B2AC", fill: "none" }}
                 />
               )}
 

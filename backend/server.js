@@ -411,6 +411,45 @@ app.get("/api/results/download-gradebook/:subjectKey", async (req, res) => {
     }
 });
 
+// FEATURE 3: Google Classroom roster import & announcement proxies.
+app.get("/api/classroom/courses", async (req, res) => {
+    try {
+        const response = await axios.get(
+            `${AI_URL}/api/classroom/courses`,
+            { timeout: 30000 }
+        );
+        res.status(response.status).json(response.data);
+    } catch (error) {
+        sendUpstreamError(res, error, "Could not load Google Classroom courses.");
+    }
+});
+
+app.post("/api/classroom/import-students", async (req, res) => {
+    try {
+        const response = await axios.post(
+            `${AI_URL}/api/classroom/import-students`,
+            req.body,
+            { headers: { "Content-Type": "application/json" }, timeout: 120000 }
+        );
+        res.status(response.status).json(response.data);
+    } catch (error) {
+        sendUpstreamError(res, error, "Could not import students from Google Classroom.");
+    }
+});
+
+app.post("/api/classroom/announce", async (req, res) => {
+    try {
+        const response = await axios.post(
+            `${AI_URL}/api/classroom/announce`,
+            req.body,
+            { headers: { "Content-Type": "application/json" }, timeout: 60000 }
+        );
+        res.status(response.status).json(response.data);
+    } catch (error) {
+        sendUpstreamError(res, error, "Could not post announcement to Google Classroom.");
+    }
+});
+
 app.use((error, req, res, next) => {
     if (error instanceof multer.MulterError) {
         const message = error.code === "LIMIT_FILE_SIZE"

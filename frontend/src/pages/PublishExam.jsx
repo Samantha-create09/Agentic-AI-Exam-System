@@ -60,6 +60,7 @@ function PublishExam() {
   const [publishing, setPublishing] = useState(false);
   const [publishedResult, setPublishedResult] = useState(null);
   const [emailReport, setEmailReport] = useState(null);
+  const [classroomAnnouncement, setClassroomAnnouncement] = useState(null);
   const [alreadyPublishedNotice, setAlreadyPublishedNotice] = useState(false);
   const [error, setError] = useState("");
 
@@ -154,6 +155,56 @@ function PublishExam() {
     [pendingQuestions, marksPerQuestion]
   );
 
+  const defaultAnnouncementText = useMemo(() => {
+    const subjLabel = linkedSubject?.name || examSubject;
+    return (
+      `New Exam Published: ${examTitle}` +
+      (subjLabel ? ` (${subjLabel})` : "") +
+      ` — ${pendingQuestions.length} questions, ${totalMarks} marks. ` +
+      `Please sign in with your registered email and submit before the deadline.`
+    );
+  }, [examTitle, linkedSubject, examSubject, pendingQuestions.length, totalMarks]);
+
+  const [postToClassroom, setPostToClassroom] = useState(() =>
+    Boolean(linkedSubject?.classroomCourseId)
+  );
+  const [classroomCourses, setClassroomCourses] = useState([]);
+  const [loadingClassrooms, setLoadingClassrooms] = useState(false);
+  const [classroomCourseId, setClassroomCourseId] = useState(
+    () => linkedSubject?.classroomCourseId || ""
+  );
+  const [classroomMessage, setClassroomMessage] = useState("");
+  const [classroomLoadError, setClassroomLoadError] = useState("");
+
+  useEffect(() => {
+    setClassroomMessage((prev) => prev || defaultAnnouncementText);
+  }, [defaultAnnouncementText]);
+
+  async function handleLoadClassrooms() {
+    setClassroomLoadError("");
+    setLoadingClassrooms(true);
+    try {
+      const response = await fetch(`${API_URL}/api/classroom/courses`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(
+          data.message || data.detail || "Could not load Google Classroom courses."
+        );
+      }
+      const list = Array.isArray(data.courses) ? data.courses : [];
+      setClassroomCourses(list);
+      if (!classroomCourseId && list.length > 0) {
+        setClassroomCourseId(linkedSubject?.classroomCourseId || list[0].id);
+      }
+    } catch (err) {
+      setClassroomLoadError(
+        err.message || "Could not load Google Classroom courses."
+      );
+    } finally {
+      setLoadingClassrooms(false);
+    }
+  }
+
   async function handlePublish() {
     setError("");
     const publishedIds = loadPublishedGenerationIds();
@@ -190,6 +241,11 @@ function PublishExam() {
       explanation: q.explanation || "",
     }));
 
+    if (postToClassroom && !classroomCourseId) {
+      setError("Select a Google Classroom course or uncheck 'Also post to Google Classroom'.");
+      return;
+    }
+
     setPublishing(true);
     try {
       const data = await api("/api/deploy-google-form", {
@@ -200,10 +256,15 @@ function PublishExam() {
         course_code: linkedSubject?.courseCode || "",
         students: enrolledStudents,
         questions: questionsPayload,
+        classroom_course_id: postToClassroom ? classroomCourseId : null,
+        classroom_announcement: postToClassroom
+          ? classroomMessage.trim() || defaultAnnouncementText
+          : "",
       });
 
       const form = data.form || {};
       const formUrl = form.formUrl || form.responderUri || "";
+      const classroomRes = data.classroomAnnouncement || null;
       const publishedExam = {
         ...form,
         formUrl,
@@ -217,6 +278,8 @@ function PublishExam() {
         questionCount: form.questionCount ?? pendingQuestions.length,
         totalMarks,
         questions: questionsPayload,
+        classroomCourseId: postToClassroom ? classroomCourseId : "",
+        classroomPostUrl: classroomRes?.success ? classroomRes.alternateLink || "" : "",
         publishedAt: new Date().toISOString(),
       };
 
@@ -237,6 +300,7 @@ function PublishExam() {
         savePublishedExams(nextList);
         setPublishedResult(publishedExam);
         setEmailReport(data.emailReport || null);
+        setClassroomAnnouncement(classroomRes);
       }
     } catch (err) {
       setError(err.message);
@@ -397,11 +461,44 @@ function PublishExam() {
                             Open Form Editor
                           </a>
                         )}
+                        {classroomAnnouncement?.success && classroomAnnouncement.alternateLink && (
+                          <a
+                            href={classroomAnnouncement.alternateLink}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="secondary-button"
+                          >
+                            View Classroom Post
+                          </a>
+                        )}
                         <Link to="/published-exams" className="secondary-button">
                           View All Published Exams
                         </Link>
                       </div>
                     </div>
+
+                    {classroomAnnouncement?.success && (
+                      <div className="notice-box" role="status">
+                        Exam announcement posted to Google Classroom stream.{" "}
+                        {classroomAnnouncement.alternateLink && (
+                          <a
+                            href={classroomAnnouncement.alternateLink}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ fontWeight: 700, textDecoration: "underline" }}
+                          >
+                            View Classroom Post
+                          </a>
+                        )}
+                      </div>
+                    )}
+
+                    {classroomAnnouncement && !classroomAnnouncement.success && (
+                      <div className="amber-notice-box" role="status">
+                        Google Form was published, but posting to Google Classroom failed:{" "}
+                        {classroomAnnouncement.error}
+                      </div>
+                    )}
 
                     {emailReport && emailReport.configured && emailReport.sent > 0 && (
                       <div className="notice-box" role="status">
@@ -438,6 +535,73 @@ function PublishExam() {
 
                 {!publishedResult && (
                   <>
+                    <div className="classroom-publish-box">
+                      <label className="classroom-toggle-label">
+                        <input
+                          type="checkbox"
+                          checked={postToClassroom}
+                          onChange={(e) => setPostToClassroom(e.target.checked)}
+                        />
+                        <strong>Also post to Google Classroom</strong>
+                      </label>
+
+                      {postToClassroom && (
+                        <div className="classroom-publish-fields">
+                          <div className="classroom-link-header">
+                            <label htmlFor="publish-classroom-select">
+                              Google Classroom Course
+                            </label>
+                            <button
+                              type="button"
+                              className="secondary-button table-action-btn"
+                              onClick={handleLoadClassrooms}
+                              disabled={loadingClassrooms}
+                            >
+                              {loadingClassrooms ? "Loading..." : "Load Classes"}
+                            </button>
+                          </div>
+                          <select
+                            id="publish-classroom-select"
+                            value={classroomCourseId}
+                            onChange={(e) => setClassroomCourseId(e.target.value)}
+                          >
+                            <option value="">Select a Classroom course...</option>
+                            {linkedSubject?.classroomCourseId &&
+                              !classroomCourses.some(
+                                (cr) => cr.id === linkedSubject.classroomCourseId
+                              ) && (
+                                <option value={linkedSubject.classroomCourseId}>
+                                  {linkedSubject.classroomCourseName ||
+                                    linkedSubject.classroomCourseId}{" "}
+                                  (Linked)
+                                </option>
+                              )}
+                            {classroomCourses.map((cr) => (
+                              <option key={cr.id} value={cr.id}>
+                                {cr.name}
+                                {cr.section ? ` (${cr.section})` : ""}
+                              </option>
+                            ))}
+                          </select>
+
+                          <label style={{ marginTop: "10px" }}>
+                            Announcement Message
+                            <textarea
+                              rows={3}
+                              value={classroomMessage}
+                              onChange={(e) => setClassroomMessage(e.target.value)}
+                            />
+                          </label>
+
+                          {classroomLoadError && (
+                            <div className="error-box" style={{ marginTop: "8px" }}>
+                              {classroomLoadError}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
                     <div className="workflow-actions">
                       <button
                         type="button"

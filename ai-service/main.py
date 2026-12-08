@@ -8,7 +8,7 @@ import re
 import traceback
 import uuid
 import random
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 from dotenv import load_dotenv
@@ -22,6 +22,7 @@ from agents.balance_agent import BalanceAgent
 from agents.validation_agent import ValidationAgent
 from services.pdf_service import extract_text_from_pdf, extract_text_from_pdfs
 from services.google_forms_service import GoogleFormsService
+from services.google_classroom_service import GoogleClassroomService
 from services.email_service import (
     generate_student_template_bytes,
     parse_student_upload,
@@ -174,6 +175,29 @@ class GoogleFormRequest(BaseModel):
     subject_name: str = ""
     course_code: str = ""
     students: list[dict] = Field(default_factory=list)
+    classroom_course_id: str | None = None
+    classroom_announcement: str = ""
+
+
+class ClassroomImportRequest(BaseModel):
+    course_id: str
+    subject_name: str = ""
+    course_code: str = ""
+    degree: str = ""
+    academic_year: str = ""
+    expiry_date: str = ""
+    existing_emails: list[str] = Field(default_factory=list)
+    send_notifications: bool = True
+
+
+class ClassroomAnnounceRequest(BaseModel):
+    course_id: str
+    exam_title: str = ""
+    subject_name: str = ""
+    total_questions: int = 0
+    total_marks: int = 0
+    form_url: str
+    custom_message: str = ""
 
 
 class GradebookSyncRequest(BaseModel):
@@ -901,11 +925,33 @@ def deploy_google_form(request: GoogleFormRequest):
                 request.students,
             )
 
+        classroom_announcement_result = None
+        if request.classroom_course_id and str(request.classroom_course_id).strip():
+            subject_label = request.subject_name.strip() or request.description.strip()
+            default_msg = (
+                f"New Exam Published: {result.get('title') or request.title.strip()}"
+                + (f" ({subject_label})" if subject_label else "")
+                + f" — {len(questions)} questions, {total_marks} marks. "
+                "Please sign in with your registered email and submit before the deadline."
+            )
+            try:
+                classroom_svc = GoogleClassroomService(credentials=service.credentials)
+                ann = classroom_svc.post_exam_announcement(
+                    course_id=str(request.classroom_course_id).strip(),
+                    text=request.classroom_announcement.strip() or default_msg,
+                    form_url=result.get("formUrl") or "",
+                    exam_title=result.get("title") or request.title.strip(),
+                )
+                classroom_announcement_result = {"success": True, **ann}
+            except Exception as exc:
+                classroom_announcement_result = {"success": False, "error": str(exc)}
+
         return {
             "success": True,
             "message": "Google Form quiz created successfully.",
             "form": result,
             "emailReport": email_report,
+            "classroomAnnouncement": classroom_announcement_result,
         }
     except HTTPException:
         raise
@@ -1113,3 +1159,125 @@ def download_gradebook(subject_key: str):
             "Content-Disposition": f'attachment; filename="{filename}"'
         },
     )
+
+
+# ============================================================
+# FEATURE 3: GOOGLE CLASSROOM ROSTER IMPORT & ANNOUNCEMENTS
+# ============================================================
+
+@app.get("/api/classroom/courses")
+def list_classroom_courses():
+    try:
+        courses = GoogleClassroomService().list_courses()
+        return {"success": True, "courses": courses}
+    except (RuntimeError, FileNotFoundError, ValueError) as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:
+        traceback.print_exc()
+        raise HTTPException(500, str(exc))
+
+
+@app.post("/api/classroom/import-students")
+def import_classroom_students(request: ClassroomImportRequest):
+    try:
+        if request.expiry_date.strip():
+            try:
+                exp = date.fromisoformat(request.expiry_date.strip())
+                if exp < date.today():
+                    raise HTTPException(
+                        400,
+                        "Cannot import students into an expired subject.",
+                    )
+            except ValueError:
+                pass
+
+        roster = GoogleClassroomService().list_course_students(request.course_id)
+        seen_emails = {
+            str(e or "").strip().lower()
+            for e in (request.existing_emails or [])
+            if str(e or "").strip()
+        }
+
+        added_students = []
+        skipped_count = 0
+        invited_at = datetime.now(timezone.utc).isoformat()
+
+        for st in roster["students"]:
+            email = str(st.get("email") or "").strip().lower()
+            if not email:
+                continue
+            if email in seen_emails:
+                skipped_count += 1
+                continue
+            seen_emails.add(email)
+            added_students.append({
+                "rollNo": "",
+                "name": st.get("name") or email.split("@", 1)[0],
+                "email": email,
+                "status": "Enrolled",
+                "invitedAt": invited_at,
+            })
+
+        if request.send_notifications:
+            email_report = send_student_invitations(
+                {
+                    "name": request.subject_name,
+                    "courseCode": request.course_code,
+                    "degree": request.degree,
+                    "academicYear": request.academic_year,
+                },
+                added_students,
+            )
+        else:
+            email_report = {
+                "configured": True,
+                "sent": 0,
+                "failed": [],
+                "message": "Email notifications skipped.",
+            }
+
+        return {
+            "success": True,
+            "addedStudents": added_students,
+            "skippedCount": skipped_count,
+            "missingEmailCount": roster["missingEmailCount"],
+            "emailReport": email_report,
+        }
+    except HTTPException:
+        raise
+    except (RuntimeError, FileNotFoundError, ValueError) as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:
+        traceback.print_exc()
+        raise HTTPException(500, str(exc))
+
+
+@app.post("/api/classroom/announce")
+def announce_exam_to_classroom(request: ClassroomAnnounceRequest):
+    try:
+        exam_title = request.exam_title.strip() or "Examination"
+        subject_name = request.subject_name.strip()
+        default_msg = (
+            f"New Exam Published: {exam_title}"
+            + (f" ({subject_name})" if subject_name else "")
+            + (
+                f" — {request.total_questions} questions, {request.total_marks} marks."
+                if request.total_questions
+                else "."
+            )
+            + " Please sign in with your registered email and submit before the deadline."
+        )
+        announcement = GoogleClassroomService().post_exam_announcement(
+            course_id=request.course_id,
+            text=request.custom_message.strip() or default_msg,
+            form_url=request.form_url,
+            exam_title=exam_title,
+        )
+        return {"success": True, "announcement": announcement}
+    except HTTPException:
+        raise
+    except (RuntimeError, FileNotFoundError, ValueError) as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:
+        traceback.print_exc()
+        raise HTTPException(500, str(exc))

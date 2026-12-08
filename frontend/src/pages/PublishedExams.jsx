@@ -211,6 +211,14 @@ function PublishedExams() {
   const [syncWarnings, setSyncWarnings] = useState([]);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
 
+  const [classroomCourses, setClassroomCourses] = useState([]);
+  const [loadingClassrooms, setLoadingClassrooms] = useState(false);
+  const [openClassroomKey, setOpenClassroomKey] = useState(null);
+  const [cardCourseSelections, setCardCourseSelections] = useState({});
+  const [cardMessageDrafts, setCardMessageDrafts] = useState({});
+  const [postingKey, setPostingKey] = useState(null);
+  const [classroomStatusByKey, setClassroomStatusByKey] = useState({});
+
   const syncAllSubjectsMarks = useCallback(
     async (examList, subjectList) => {
       const targetSubjects = (subjectList || []).filter((subj) =>
@@ -311,6 +319,125 @@ function PublishedExams() {
 
   function toggleExpandCard(cardKey) {
     setExpandedCards((prev) => ({ ...prev, [cardKey]: !prev[cardKey] }));
+  }
+
+  async function handleLoadClassroomsForArchive(cardKey) {
+    setLoadingClassrooms(true);
+    setClassroomStatusByKey((prev) => ({ ...prev, [cardKey]: null }));
+    try {
+      const response = await fetch(`${API_URL}/api/classroom/courses`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(
+          data.message || data.detail || "Could not load Google Classroom courses."
+        );
+      }
+      const list = Array.isArray(data.courses) ? data.courses : [];
+      setClassroomCourses(list);
+      if (list.length > 0) {
+        setCardCourseSelections((prev) => ({
+          ...prev,
+          [cardKey]: prev[cardKey] || list[0].id,
+        }));
+      }
+    } catch (err) {
+      setClassroomStatusByKey((prev) => ({
+        ...prev,
+        [cardKey]: {
+          success: false,
+          message: err.message || "Could not load Google Classroom courses.",
+        },
+      }));
+    } finally {
+      setLoadingClassrooms(false);
+    }
+  }
+
+  function handleToggleClassroomPanel(cardKey, exam, matchedSubject) {
+    setOpenClassroomKey((prev) => (prev === cardKey ? null : cardKey));
+    const defaultCourse =
+      cardCourseSelections[cardKey] ||
+      exam.classroomCourseId ||
+      matchedSubject?.classroomCourseId ||
+      classroomCourses[0]?.id ||
+      "";
+    if (defaultCourse) {
+      setCardCourseSelections((prev) => ({ ...prev, [cardKey]: defaultCourse }));
+    }
+    if (!cardMessageDrafts[cardKey]) {
+      const subjLabel = matchedSubject?.name || exam.subjectName || "";
+      const qCount = exam.questionCount || 0;
+      const tMarks = exam.totalMarks || qCount || 0;
+      const defaultMsg =
+        `New Exam Published: ${exam.title || exam.formTitle || "Examination"}` +
+        (subjLabel ? ` (${subjLabel})` : "") +
+        (qCount ? ` — ${qCount} questions, ${tMarks} marks.` : ".") +
+        " Please sign in with your registered email and submit before the deadline.";
+      setCardMessageDrafts((prev) => ({ ...prev, [cardKey]: defaultMsg }));
+    }
+  }
+
+  async function handleAnnounceExam(cardKey, exam, matchedSubject) {
+    const courseId = cardCourseSelections[cardKey];
+    if (!courseId) {
+      setClassroomStatusByKey((prev) => ({
+        ...prev,
+        [cardKey]: { success: false, message: "Select a Google Classroom course first." },
+      }));
+      return;
+    }
+
+    setPostingKey(cardKey);
+    setClassroomStatusByKey((prev) => ({ ...prev, [cardKey]: null }));
+    try {
+      const response = await fetch(`${API_URL}/api/classroom/announce`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          course_id: courseId,
+          exam_title: exam.title || exam.formTitle || "Examination",
+          subject_name: matchedSubject?.name || exam.subjectName || "",
+          total_questions: exam.questionCount || 0,
+          total_marks: exam.totalMarks || exam.questionCount || 0,
+          form_url: exam.formUrl || "",
+          custom_message: cardMessageDrafts[cardKey] || "",
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(
+          data.message || data.detail || "Could not post announcement to Classroom."
+        );
+      }
+
+      const postUrl = data.announcement?.alternateLink || "";
+      const updated = exams.map((item) =>
+        (item.formUrl && item.formUrl === exam.formUrl) ||
+        (item.editUrl && item.editUrl === exam.editUrl)
+          ? { ...item, classroomCourseId: courseId, classroomPostUrl: postUrl }
+          : item
+      );
+      setExams(updated);
+      savePublishedExams(updated);
+      setClassroomStatusByKey((prev) => ({
+        ...prev,
+        [cardKey]: {
+          success: true,
+          message: "Announcement posted to Google Classroom.",
+          alternateLink: postUrl,
+        },
+      }));
+    } catch (err) {
+      setClassroomStatusByKey((prev) => ({
+        ...prev,
+        [cardKey]: {
+          success: false,
+          message: err.message || "Could not post announcement to Classroom.",
+        },
+      }));
+    } finally {
+      setPostingKey(null);
+    }
   }
 
   return (
@@ -641,7 +768,145 @@ function PublishedExams() {
                               </a>
                             </>
                           )}
+                          {exam.formUrl && (
+                            <button
+                              type="button"
+                              className="secondary-button btn-form-secondary"
+                              onClick={() =>
+                                handleToggleClassroomPanel(cardKey, exam, matchedSubject)
+                              }
+                            >
+                              {exam.classroomPostUrl
+                                ? "Re-announce to Classroom"
+                                : "Post to Classroom"}
+                            </button>
+                          )}
+                          {exam.classroomPostUrl && (
+                            <a
+                              href={exam.classroomPostUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="secondary-button btn-form-secondary"
+                            >
+                              View Classroom Post
+                            </a>
+                          )}
                         </div>
+
+                        {openClassroomKey === cardKey && (
+                          <div className="classroom-inline-panel">
+                            <div className="classroom-link-header">
+                              <label htmlFor={`card-classroom-${index}`}>
+                                Select Google Classroom Course
+                              </label>
+                              <button
+                                type="button"
+                                className="secondary-button table-action-btn"
+                                onClick={() => handleLoadClassroomsForArchive(cardKey)}
+                                disabled={loadingClassrooms}
+                              >
+                                {loadingClassrooms ? "Loading..." : "Load Classes"}
+                              </button>
+                            </div>
+                            <select
+                              id={`card-classroom-${index}`}
+                              value={cardCourseSelections[cardKey] || ""}
+                              onChange={(e) =>
+                                setCardCourseSelections((prev) => ({
+                                  ...prev,
+                                  [cardKey]: e.target.value,
+                                }))
+                              }
+                            >
+                              <option value="">Select a Classroom course...</option>
+                              {(exam.classroomCourseId ||
+                                matchedSubject?.classroomCourseId) &&
+                                !classroomCourses.some(
+                                  (cr) =>
+                                    cr.id ===
+                                    (exam.classroomCourseId ||
+                                      matchedSubject?.classroomCourseId)
+                                ) && (
+                                  <option
+                                    value={
+                                      exam.classroomCourseId ||
+                                      matchedSubject?.classroomCourseId
+                                    }
+                                  >
+                                    {matchedSubject?.classroomCourseName ||
+                                      exam.classroomCourseId ||
+                                      matchedSubject?.classroomCourseId}{" "}
+                                    (Linked)
+                                  </option>
+                                )}
+                              {classroomCourses.map((cr) => (
+                                <option key={cr.id} value={cr.id}>
+                                  {cr.name}
+                                  {cr.section ? ` (${cr.section})` : ""}
+                                </option>
+                              ))}
+                            </select>
+
+                            <label style={{ marginTop: "10px" }}>
+                              Announcement Message
+                              <textarea
+                                rows={2}
+                                value={cardMessageDrafts[cardKey] || ""}
+                                onChange={(e) =>
+                                  setCardMessageDrafts((prev) => ({
+                                    ...prev,
+                                    [cardKey]: e.target.value,
+                                  }))
+                                }
+                              />
+                            </label>
+
+                            {classroomStatusByKey[cardKey] && (
+                              <div
+                                className={
+                                  classroomStatusByKey[cardKey].success
+                                    ? "notice-box"
+                                    : "error-box"
+                                }
+                                style={{ marginTop: "10px" }}
+                              >
+                                {classroomStatusByKey[cardKey].message}{" "}
+                                {classroomStatusByKey[cardKey].alternateLink && (
+                                  <a
+                                    href={classroomStatusByKey[cardKey].alternateLink}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    style={{ fontWeight: 700, textDecoration: "underline" }}
+                                  >
+                                    View Classroom Post
+                                  </a>
+                                )}
+                              </div>
+                            )}
+
+                            <div className="workflow-actions" style={{ marginTop: "12px" }}>
+                              <button
+                                type="button"
+                                className="secondary-button table-action-btn"
+                                onClick={() => setOpenClassroomKey(null)}
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                className="primary-button table-action-btn"
+                                onClick={() =>
+                                  handleAnnounceExam(cardKey, exam, matchedSubject)
+                                }
+                                disabled={postingKey === cardKey}
+                              >
+                                {postingKey === cardKey
+                                  ? "Posting..."
+                                  : "Send Announcement"}
+                              </button>
+                            </div>
+                          </div>
+                        )}
 
                         {baseEditUrl ? (
                           <DualRemindersBox />

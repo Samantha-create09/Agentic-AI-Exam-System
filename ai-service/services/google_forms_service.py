@@ -15,11 +15,72 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 load_dotenv()
 
 
+def load_google_oauth_credentials(
+    token_file: str,
+    credentials_file: str,
+    scopes: list[str],
+):
+    """Load, scope-check, refresh, or interactively authorize shared Google OAuth credentials."""
+    credentials = None
+
+    if os.path.exists(token_file):
+        credentials = Credentials.from_authorized_user_file(token_file, scopes)
+        if (
+            credentials
+            and credentials.scopes is not None
+            and not set(scopes).issubset(set(credentials.scopes))
+        ):
+            raise RuntimeError(
+                "Google OAuth token in ai-service/token.json is missing required "
+                "Google Forms & Google Classroom scopes. Delete ai-service/token.json "
+                "and re-authorize once."
+            )
+
+    if not credentials or not credentials.valid:
+        if credentials and credentials.expired and credentials.refresh_token:
+            try:
+                credentials.refresh(Request())
+            except RefreshError as exc:
+                raise RuntimeError(
+                    "Google OAuth token in ai-service/token.json has expired or been "
+                    "revoked (invalid_grant). Delete ai-service/token.json and "
+                    "re-authorize your Google account before deploying."
+                ) from exc
+        elif os.path.exists(token_file):
+            raise RuntimeError(
+                "Google OAuth token in ai-service/token.json is invalid and cannot be "
+                "refreshed automatically. Delete ai-service/token.json and re-authorize "
+                "your Google account."
+            )
+        else:
+            if not os.path.exists(credentials_file):
+                raise FileNotFoundError(
+                    "credentials.json was not found at: " + credentials_file
+                )
+            flow = InstalledAppFlow.from_client_secrets_file(
+                credentials_file, scopes
+            )
+            credentials = flow.run_local_server(
+                port=0,
+                access_type="offline",
+                prompt="consent",
+            )
+
+        with open(token_file, "w", encoding="utf-8") as token:
+            token.write(credentials.to_json())
+
+    return credentials
+
+
 class GoogleFormsService:
 
     SCOPES = [
         "https://www.googleapis.com/auth/forms.body",
         "https://www.googleapis.com/auth/forms.responses.readonly",
+        "https://www.googleapis.com/auth/classroom.courses.readonly",
+        "https://www.googleapis.com/auth/classroom.rosters.readonly",
+        "https://www.googleapis.com/auth/classroom.profile.emails",
+        "https://www.googleapis.com/auth/classroom.announcements",
     ]
 
     BASE_URL = (
@@ -54,101 +115,11 @@ class GoogleFormsService:
     # ============================================================
 
     def _get_credentials(self):
-
-        credentials = None
-
-        if os.path.exists(
-            self.token_file
-        ):
-
-            credentials = (
-                Credentials.from_authorized_user_file(
-                    self.token_file,
-                    self.SCOPES
-                )
-            )
-
-            if (
-                credentials
-                and credentials.scopes is not None
-                and not set(self.SCOPES).issubset(set(credentials.scopes))
-            ):
-                raise RuntimeError(
-                    "Google OAuth token in ai-service/token.json is missing required "
-                    "Google Forms scopes (forms.body and forms.responses.readonly). "
-                    "Delete ai-service/token.json and re-authorize once."
-                )
-
-        if (
-            not credentials
-            or not credentials.valid
-        ):
-
-            if (
-                credentials
-                and credentials.expired
-                and credentials.refresh_token
-            ):
-
-                try:
-                    credentials.refresh(
-                        Request()
-                    )
-                except RefreshError as exc:
-                    raise RuntimeError(
-                        "Google OAuth token in ai-service/token.json has expired or been "
-                        "revoked (invalid_grant). Re-authorize your Google account to "
-                        "generate a fresh ai-service/token.json before deploying."
-                    ) from exc
-
-            elif os.path.exists(self.token_file):
-
-                raise RuntimeError(
-                    "Google OAuth token in ai-service/token.json is invalid and cannot be "
-                    "refreshed automatically. Re-authorize your Google account to update "
-                    "ai-service/token.json."
-                )
-
-            else:
-
-                if not os.path.exists(
-                    self.credentials_file
-                ):
-
-                    raise FileNotFoundError(
-                        "credentials.json was not found at: "
-                        + self.credentials_file
-                    )
-
-                flow = (
-                    InstalledAppFlow
-                    .from_client_secrets_file(
-                        self.credentials_file,
-                        self.SCOPES
-                    )
-                )
-
-                credentials = (
-                    flow.run_local_server(
-                        port=0,
-                        access_type="offline",
-                        prompt="consent",
-                    )
-                )
-
-
-            with open(
-                self.token_file,
-                "w",
-                encoding="utf-8"
-            ) as token:
-
-                token.write(
-                    credentials.to_json()
-                )
-
-
-        return credentials
+        return load_google_oauth_credentials(
+            self.token_file,
+            self.credentials_file,
+            self.SCOPES,
+        )
 
 
     # ============================================================

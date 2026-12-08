@@ -8,6 +8,7 @@ import {
   saveSubjects,
 } from "../utils/subjectsStorage";
 
+const API_URL = "http://localhost:5000";
 const SUBJECTS_PER_PAGE = 6;
 
 function buildAcademicYearOptions() {
@@ -46,6 +47,8 @@ function AddSubject() {
       degree: "",
       academicYear: defaultYear,
       expiryDate: "",
+      classroomCourseId: "",
+      classroomCourseName: "",
     }),
     [defaultYear]
   );
@@ -58,6 +61,9 @@ function AddSubject() {
   const [visibleCount, setVisibleCount] = useState(SUBJECTS_PER_PAGE);
   const [subjectError, setSubjectError] = useState("");
   const [notice, setNotice] = useState("");
+  const [classroomCourses, setClassroomCourses] = useState([]);
+  const [loadingClassrooms, setLoadingClassrooms] = useState(false);
+  const [classroomError, setClassroomError] = useState("");
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -122,6 +128,45 @@ function AddSubject() {
     setSubjectError("");
   }
 
+  async function handleLoadClassrooms() {
+    setClassroomError("");
+    setLoadingClassrooms(true);
+    try {
+      const response = await fetch(`${API_URL}/api/classroom/courses`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(
+          data.message || data.detail || "Could not load Google Classroom courses."
+        );
+      }
+      setClassroomCourses(Array.isArray(data.courses) ? data.courses : []);
+    } catch (err) {
+      setClassroomError(err.message || "Could not load Google Classroom courses.");
+    } finally {
+      setLoadingClassrooms(false);
+    }
+  }
+
+  function handleSelectClassroom(courseId) {
+    if (!courseId) {
+      setSubjectForm((c) => ({
+        ...c,
+        classroomCourseId: "",
+        classroomCourseName: "",
+      }));
+      return;
+    }
+    const found = classroomCourses.find((cr) => cr.id === courseId);
+    const label = found
+      ? `${found.name}${found.section ? ` (${found.section})` : ""}`
+      : subjectForm.classroomCourseName || courseId;
+    setSubjectForm((c) => ({
+      ...c,
+      classroomCourseId: courseId,
+      classroomCourseName: label,
+    }));
+  }
+
   function handleStartEdit(subject) {
     setSubjectError("");
     setNotice("");
@@ -132,6 +177,8 @@ function AddSubject() {
       degree: subject.degree || "",
       academicYear: subject.academicYear || defaultYear,
       expiryDate: subject.expiryDate || "",
+      classroomCourseId: subject.classroomCourseId || "",
+      classroomCourseName: subject.classroomCourseName || "",
     });
   }
 
@@ -173,6 +220,8 @@ function AddSubject() {
               degree,
               academicYear,
               expiryDate,
+              classroomCourseId: subjectForm.classroomCourseId || "",
+              classroomCourseName: subjectForm.classroomCourseName || "",
               updatedAt: new Date().toISOString(),
             }
           : subj
@@ -191,6 +240,8 @@ function AddSubject() {
       degree,
       academicYear,
       expiryDate,
+      classroomCourseId: subjectForm.classroomCourseId || "",
+      classroomCourseName: subjectForm.classroomCourseName || "",
       students: [],
       createdAt: new Date().toISOString(),
     };
@@ -327,6 +378,51 @@ function AddSubject() {
                       required
                     />
                   </label>
+
+                  <div className="full-span-field classroom-link-field">
+                    <div className="classroom-link-header">
+                      <label htmlFor="subject-classroom-select">
+                        Link Google Classroom Course (optional)
+                      </label>
+                      <button
+                        type="button"
+                        className="secondary-button table-action-btn"
+                        onClick={handleLoadClassrooms}
+                        disabled={loadingClassrooms}
+                      >
+                        {loadingClassrooms
+                          ? "Loading..."
+                          : "Load My Google Classrooms"}
+                      </button>
+                    </div>
+                    <select
+                      id="subject-classroom-select"
+                      value={subjectForm.classroomCourseId}
+                      onChange={(e) => handleSelectClassroom(e.target.value)}
+                    >
+                      <option value="">None (not linked)</option>
+                      {subjectForm.classroomCourseId &&
+                        !classroomCourses.some(
+                          (cr) => cr.id === subjectForm.classroomCourseId
+                        ) && (
+                          <option value={subjectForm.classroomCourseId}>
+                            {subjectForm.classroomCourseName ||
+                              subjectForm.classroomCourseId}
+                          </option>
+                        )}
+                      {classroomCourses.map((cr) => (
+                        <option key={cr.id} value={cr.id}>
+                          {cr.name}
+                          {cr.section ? ` (${cr.section})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                    {classroomError && (
+                      <div className="error-box" style={{ marginTop: "8px" }}>
+                        {classroomError}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {subjectError && (
@@ -396,6 +492,15 @@ function AddSubject() {
                             <span>Expires: {subject.expiryDate}</span>
                             <span>{(subject.students || []).length} students</span>
                           </div>
+                          {subject.classroomCourseId && (
+                            <div className="subject-classroom-tag">
+                              <span className="pill pill-indigo">
+                                Classroom:{" "}
+                                {subject.classroomCourseName ||
+                                  subject.classroomCourseId}
+                              </span>
+                            </div>
+                          )}
                           <div className="subject-item-actions">
                             <Link
                               to={`/add-student?subjectId=${encodeURIComponent(subject.id)}`}
