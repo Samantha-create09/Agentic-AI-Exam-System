@@ -187,6 +187,7 @@ class GoogleClassroomService:
                     "userId": str(item.get("userId") or profile.get("id") or "").strip(),
                     "name": full_name or email.split("@", 1)[0],
                     "email": email,
+                    "status": "Accepted",
                 })
 
             page_token = data.get("nextPageToken")
@@ -197,6 +198,71 @@ class GoogleClassroomService:
             "students": students,
             "missingEmailCount": missing_email_count,
             "totalCount": total_count,
+        }
+
+    def list_course_invitations(self, course_id: str) -> list[dict]:
+        """
+        Fetch pending invitations via GET /v1/invitations?courseId={courseId}.
+        Gracefully returns [] if Google denies access or no invitations exist.
+        """
+        clean_id = str(course_id or "").strip()
+        if not clean_id:
+            return []
+
+        invitations = []
+        page_token = None
+        try:
+            while True:
+                params = {"courseId": clean_id}
+                if page_token:
+                    params["pageToken"] = page_token
+                data = self._request("GET", f"{self.BASE_URL}/invitations", params=params)
+                for item in data.get("invitations", []):
+                    invitations.append({
+                        "id": str(item.get("id") or "").strip(),
+                        "userId": str(item.get("userId") or "").strip(),
+                        "courseId": str(item.get("courseId") or "").strip(),
+                        "role": str(item.get("role") or "").strip(),
+                    })
+                page_token = data.get("nextPageToken")
+                if not page_token:
+                    break
+        except Exception:
+            return []
+
+        return invitations
+
+    def sync_course_roster_status(
+        self,
+        course_id: str,
+        student_emails: list[str] | None = None,
+    ) -> dict:
+        """
+        Determine real acceptance status from Google Classroom:
+        - In courses/{courseId}/students -> Accepted
+        - Otherwise / in invitations -> Pending
+        """
+        roster = self.list_course_students(course_id)
+        invitations = self.list_course_invitations(course_id)
+        accepted_map = {
+            st["email"]: st
+            for st in roster["students"]
+            if st.get("email")
+        }
+
+        status_by_email = {}
+        for raw_email in student_emails or []:
+            email = str(raw_email or "").strip().lower()
+            if not email:
+                continue
+            status_by_email[email] = "Accepted" if email in accepted_map else "Pending"
+
+        return {
+            "acceptedEmails": sorted(accepted_map.keys()),
+            "acceptedStudents": roster["students"],
+            "statusByEmail": status_by_email,
+            "pendingInvitationCount": len(invitations),
+            "totalJoined": len(accepted_map),
         }
 
     def post_exam_announcement(

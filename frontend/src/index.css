@@ -1216,13 +1216,69 @@ a {
 }
 
 .retry-box {
-  padding: 16px 18px;
+  padding: 1rem;
   border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
+  border: 1.5px solid #fbcfe8;
+  background: #fdf2f8;
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.retry-box label {
+  color: #9d174d;
+  font-weight: 700;
+}
+
+.retry-box textarea {
+  background: #ffffff !important;
+  border: 1.5px solid #f9a8d4 !important;
+  color: var(--ink);
+}
+
+.retry-box textarea:focus {
+  border-color: #db2777 !important;
+  outline: none;
+}
+
+.question-card textarea.rq-field-question {
+  border: 1.5px solid #818cf8;
+  background: #fafaff;
+}
+
+.question-card textarea.rq-field-question:focus {
+  border-color: #4f46e5;
+  outline: none;
+}
+
+.question-card textarea.rq-field-options {
+  border: 1.5px solid #7dd3fc;
+  background: #f8fcff;
+}
+
+.question-card textarea.rq-field-options:focus {
+  border-color: #0284c7;
+  outline: none;
+}
+
+.question-card input.rq-field-answer {
+  border: 1.5px solid #6ee7b7;
+  background: #f5fdf9;
+}
+
+.question-card input.rq-field-answer:focus {
+  border-color: #059669;
+  outline: none;
+}
+
+.question-card select.rq-field-bloom {
+  border: 1.5px solid #fcd34d;
+  background: #fffdf5;
+}
+
+.question-card select.rq-field-bloom:focus {
+  border-color: #d97706;
+  outline: none;
 }
 
 .retry-box .secondary-button {
@@ -1444,19 +1500,20 @@ a {
 .subject-item-card {
   width: 100%;
   text-align: left;
-  padding: 16px 18px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
-  cursor: pointer;
+  padding: 18px 20px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border);
+  background: #ffffff;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  gap: 12px;
+  box-shadow: 0 2px 8px rgba(20, 24, 66, 0.04);
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
 }
 
 .subject-item-card:hover {
   border-color: var(--cobalt);
+  box-shadow: 0 4px 14px rgba(59, 73, 223, 0.08);
 }
 
 .subject-item-card.selected {
@@ -1466,15 +1523,56 @@ a {
 
 .subject-item-top {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
 .subject-item-top strong {
   font-family: var(--font-display);
-  font-size: 1.02rem;
-  color: var(--ink);
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #141842;
+  line-height: 1.3;
+}
+
+.subject-item-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pill-classroom {
+  background: #eaf7ee;
+  color: #137333;
+  border: 1px solid #f4b400;
+}
+
+.subject-meta-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 0.96rem;
+  color: #334155;
+}
+
+.subject-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #334155;
+  font-size: 0.92rem;
+}
+
+.subject-meta-chip strong {
+  color: #141842;
+  font-weight: 600;
 }
 
 .subject-item-meta {
@@ -3501,5 +3599,369 @@ a {
 @media (max-width: 960px) {
   .student-entry-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* ============================================================
+   DEMO CREDENTIALS, CLASSROOM THEME, OR-GRID LAYOUTS & COMPACT DASHBOARD
+   ============================================================ */
+
+.demo-credentials-box {
+  margin-top: 18px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid #d5daf8;
+  background: #f5f7ff;
+  font-size: 0.88rem;
+  color: var(--ink);
+}
+
+.demo-credentials-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.demo-credentials-box p {
+  margin: 3px 0;
+  color: var(--ink-muted);
+}
+
+.demo-credentials-box code {
+  color: var(--ink);
+  font-weight: 600;
+  background: #ffffff;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid #e2e8f0;
+}
+
+.demo-fill-btn {
+  margin-top: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--cobalt);
+  background: #ffffff;
+  color: var(--cobalt);
+  font-weight: 600;
+  font-size: 0.86rem;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.demo-fill-btn:hover {
+  background: var(--cobalt);
+  color: #ffffff;
+}
+
+.btn-classroom {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 9px;
+  border: 2px solid #f4b400;
+  background: linear-gradient(135deg, #1e8e3e 0%, #137333 100%);
+  color: #ffffff !important;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(19, 115, 51, 0.22);
+  transition: background 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+}
+
+.btn-classroom:hover:not(:disabled) {
+  background: linear-gradient(135deg, #166e2e 0%, #0f5d28 100%);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(19, 115, 51, 0.28);
+}
+
+.btn-classroom:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
+.classroom-card,
+.classroom-inline-panel {
+  background: #f4fbf6 !important;
+  border: 1.5px solid #b7e1c4 !important;
+  border-left: 4px solid #f4b400 !important;
+  padding: 1.25rem;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.classroom-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.classroom-inline-panel .classroom-link-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.classroom-card .classroom-publish-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  margin-top: 0.25rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid #d1fae5;
+}
+
+.classroom-card label,
+.classroom-inline-panel label {
+  display: block;
+  font-weight: 700;
+  font-size: 0.96rem;
+  color: #141842;
+  margin-bottom: 0.4rem;
+}
+
+.classroom-card label.classroom-toggle-label {
+  display: inline-flex;
+  flex-direction: row !important;
+  align-items: center;
+  margin-bottom: 0;
+}
+
+.classroom-select-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.classroom-card select,
+.classroom-inline-panel select {
+  flex: 1 1 240px;
+  min-width: 240px;
+  width: 100%;
+  padding: 0.65rem 0.9rem;
+  font-size: 0.96rem;
+  font-family: inherit;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #141842;
+  box-sizing: border-box;
+}
+
+.classroom-select-row select {
+  flex: 1 1 240px;
+  min-width: 240px;
+  width: auto;
+}
+
+.classroom-card select:focus,
+.classroom-inline-panel select:focus,
+.classroom-card textarea:focus,
+.classroom-inline-panel textarea:focus {
+  border-color: #137333;
+  outline: none;
+}
+
+.classroom-card .btn-classroom,
+.classroom-inline-panel .btn-classroom {
+  flex-shrink: 0;
+}
+
+.classroom-card textarea,
+.classroom-inline-panel textarea {
+  width: 100%;
+  min-height: 125px;
+  padding: 0.75rem 0.95rem;
+  font-size: 0.96rem;
+  font-family: inherit;
+  line-height: 1.6;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #141842;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.classroom-panel-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid #d1fae5;
+}
+
+.roster-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.add-subject-top-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 16px;
+}
+
+.student-top-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 18px;
+  margin-bottom: 22px;
+}
+
+.student-top-row > .workflow-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 0.9rem;
+  padding: 1.2rem 1.35rem;
+  height: 100%;
+}
+
+.student-top-row .subject-panel-form {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.student-add-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-self: flex-end;
+  margin-top: 0.25rem;
+  padding-top: 0;
+}
+
+.selected-subject-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 1rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: 0.92rem;
+  color: #334155;
+}
+
+.selected-subject-meta-strip strong {
+  color: #141842;
+}
+
+.student-import-or-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 16px;
+}
+
+.add-subject-top-grid > .workflow-card,
+.student-import-or-grid > .workflow-card {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.or-divider-col {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  padding: 8px 2px;
+}
+
+.or-divider-col::before {
+  content: "";
+  position: absolute;
+  top: 12%;
+  bottom: 12%;
+  left: 50%;
+  width: 1px;
+  background: var(--border);
+  transform: translateX(-50%);
+}
+
+.or-divider-badge {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+
+.class-setup-grid .dashboard-action,
+.dashboard-workflow .dashboard-action {
+  padding: 1rem 1.15rem;
+  gap: 0.7rem;
+}
+
+.class-setup-grid .dashboard-action-icon,
+.dashboard-workflow .dashboard-action-icon {
+  width: 34px;
+  height: 34px;
+}
+
+.class-setup-grid .dashboard-action h3,
+.dashboard-workflow .dashboard-action h3 {
+  font-size: 0.98rem;
+  margin-bottom: 0.25rem;
+}
+
+.class-setup-grid .dashboard-action p,
+.dashboard-workflow .dashboard-action p {
+  font-size: 0.84rem;
+  line-height: 1.4;
+}
+
+@media (max-width: 1020px) {
+  .add-subject-top-grid,
+  .student-top-row,
+  .student-import-or-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .or-divider-col {
+    padding: 4px 0;
+  }
+
+  .or-divider-col::before {
+    top: 50%;
+    bottom: auto;
+    left: 10%;
+    right: 10%;
+    width: auto;
+    height: 1px;
+    transform: translateY(-50%);
   }
 }

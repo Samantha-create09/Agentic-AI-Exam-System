@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
+import ClassroomIcon from "../components/ClassroomIcon";
 import {
   createClientId,
   isSubjectExpired,
@@ -53,6 +54,7 @@ function AddStudent() {
     return loaded[0]?.classroomCourseId || "";
   });
   const [classroomImporting, setClassroomImporting] = useState(false);
+  const [syncingClassroomStatus, setSyncingClassroomStatus] = useState(false);
   const [classroomError, setClassroomError] = useState("");
   const [classroomSummary, setClassroomSummary] = useState(null);
 
@@ -215,14 +217,31 @@ function AddStudent() {
         rollNo: st.rollNo || "",
         name: st.name || st.email.split("@")[0],
         email: st.email,
-        status: st.status || "Enrolled",
+        status: st.status || "Accepted",
         invitedAt: st.invitedAt || nowIso,
       }));
 
-      if (imported.length > 0) {
+      const matchedCourse = classroomCourses.find(
+        (cr) => cr.id === selectedCourseId
+      );
+      const courseLabel = matchedCourse
+        ? `${matchedCourse.name}${
+            matchedCourse.section ? ` (${matchedCourse.section})` : ""
+          }`
+        : selectedSubject.classroomCourseName || selectedCourseId;
+
+      if (imported.length > 0 || !selectedSubject.classroomCourseId) {
         const next = subjects.map((subj) =>
           subj.id === selectedSubject.id
-            ? { ...subj, students: [...imported, ...(subj.students || [])] }
+            ? {
+                ...subj,
+                classroomCourseId: subj.classroomCourseId || selectedCourseId,
+                classroomCourseName: subj.classroomCourseName || courseLabel,
+                students:
+                  imported.length > 0
+                    ? [...imported, ...(subj.students || [])]
+                    : subj.students || [],
+              }
             : subj
         );
         updateSubjects(next);
@@ -273,7 +292,7 @@ function AddStudent() {
       rollNo: studentRollNo.trim(),
       name: studentName.trim() || email.split("@")[0],
       email,
-      status: "Enrolled",
+      status: "Pending",
       invitedAt: new Date().toISOString(),
     };
 
@@ -333,12 +352,15 @@ function AddStudent() {
       }
 
       const nowIso = new Date().toISOString();
+      const emailDelivered =
+        Boolean(data.emailReport?.configured) &&
+        Number(data.emailReport?.sent || 0) > 0;
       const imported = (data.addedStudents || []).map((st) => ({
         id: createClientId(),
         rollNo: st.rollNo || "",
         name: st.name || st.email.split("@")[0],
         email: st.email,
-        status: st.status || "Enrolled",
+        status: st.status || (emailDelivered ? "Enrolled" : "Pending"),
         invitedAt: st.invitedAt || nowIso,
       }));
 
@@ -368,19 +390,66 @@ function AddStudent() {
     }
   }
 
-  function handleMarkAccepted(studentId) {
-    if (!selectedSubject) return;
-    const next = subjects.map((subj) =>
-      subj.id === selectedSubject.id
-        ? {
-            ...subj,
-            students: (subj.students || []).map((st) =>
-              st.id === studentId ? { ...st, status: "Accepted" } : st
-            ),
-          }
-        : subj
-    );
-    updateSubjects(next);
+  async function handleSyncClassroomStatus() {
+    if (!selectedSubject?.classroomCourseId) return;
+    setClassroomError("");
+    setNotice("");
+    setSyncingClassroomStatus(true);
+    try {
+      const response = await fetch(
+        `${API_URL}/api/classroom/sync-roster-status`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            course_id: selectedSubject.classroomCourseId,
+            student_emails: (selectedSubject.students || []).map((s) => s.email),
+          }),
+        }
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(
+          data.message ||
+            data.detail ||
+            "Could not sync Google Classroom roster status."
+        );
+      }
+
+      const statusByEmail = data.statusByEmail || {};
+      const acceptedSet = new Set(
+        (data.acceptedEmails || []).map((e) => String(e || "").trim().toLowerCase())
+      );
+
+      let acceptedCount = 0;
+      let pendingCount = 0;
+      const next = subjects.map((subj) => {
+        if (subj.id !== selectedSubject.id) return subj;
+        const updatedStudents = (subj.students || []).map((st) => {
+          const emailKey = String(st.email || "").trim().toLowerCase();
+          const syncedStatus =
+            statusByEmail[emailKey] ||
+            (acceptedSet.has(emailKey) ? "Accepted" : st.status);
+          if (syncedStatus === "Accepted") acceptedCount += 1;
+          else if (syncedStatus === "Pending") pendingCount += 1;
+          return syncedStatus && syncedStatus !== st.status
+            ? { ...st, status: syncedStatus }
+            : st;
+        });
+        return { ...subj, students: updatedStudents };
+      });
+      updateSubjects(next);
+      setNotice(
+        `Classroom status synced: ${acceptedCount} Accepted, ${pendingCount} Pending (${data.totalJoined ?? 0} joined in Classroom).`
+      );
+    } catch (err) {
+      setNotice("");
+      setClassroomError(
+        err.message || "Could not sync Google Classroom roster status."
+      );
+    } finally {
+      setSyncingClassroomStatus(false);
+    }
   }
 
   function handleRemoveStudent(studentId) {
@@ -445,11 +514,16 @@ function AddStudent() {
             </section>
           ) : (
             <>
-              {/* Top bar: Subject selector + metadata */}
-              <section className="workflow-card" style={{ marginBottom: "22px" }}>
-                <div className="student-subject-topbar">
+              {/* Row 1: Selected Subject + compact Add Single Student side-by-side */}
+              <div className="student-top-row">
+                <section className="workflow-card student-subject-card">
+                  <div className="section-title-row">
+                    <span className="section-number">01</span>
+                    <h2>Selected Subject</h2>
+                  </div>
+
                   <label className="student-subject-select-label">
-                    Selected Subject
+                    Course
                     <select
                       value={selectedSubjectId}
                       onChange={(e) => handleSelectSubject(e.target.value)}
@@ -468,41 +542,56 @@ function AddStudent() {
                   </label>
 
                   {selectedSubject && (
-                    <div className="student-subject-badges">
-                      <span className={selectedExpired ? "pill pill-coral" : "pill pill-teal"}>
-                        {selectedExpired ? "Expired" : "Active"}
-                      </span>
-                      <span className="stat-pill">
-                        Expires: <strong>{selectedSubject.expiryDate}</strong>
-                      </span>
-                      <span className="stat-pill">
-                        Total: <strong>{studentCounts.total}</strong>
-                      </span>
-                      <span className="pill pill-teal">
-                        Enrolled: {studentCounts.enrolled}
-                      </span>
-                      {studentCounts.pending > 0 && (
-                        <span className="pill pill-amber">
-                          Pending: {studentCounts.pending}
+                    <>
+                      <div className="selected-subject-meta-strip">
+                        <span>
+                          <strong>Degree:</strong> {selectedSubject.degree || "—"}
                         </span>
-                      )}
+                        <span>
+                          <strong>Year:</strong> {selectedSubject.academicYear || "—"}
+                        </span>
+                        <span>
+                          <strong>Expires:</strong> {selectedSubject.expiryDate || "—"}
+                        </span>
+                      </div>
+
+                      <div className="student-subject-badges">
+                        <span className={selectedExpired ? "pill pill-coral" : "pill pill-teal"}>
+                          {selectedExpired ? "Expired" : "Active"}
+                        </span>
+                        <span className="stat-pill">
+                          Total: <strong>{studentCounts.total}</strong>
+                        </span>
+                        <span className="pill pill-teal">
+                          Enrolled: {studentCounts.enrolled}
+                        </span>
+                        {studentCounts.pending > 0 && (
+                          <span className="pill pill-amber">
+                            Pending: {studentCounts.pending}
+                          </span>
+                        )}
+                        {selectedSubject.classroomCourseId && (
+                          <span className="pill pill-classroom">
+                            Classroom:{" "}
+                            {selectedSubject.classroomCourseName ||
+                              selectedSubject.classroomCourseId}
+                          </span>
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  {selectedExpired && selectedSubject && (
+                    <div className="error-box" style={{ marginTop: "4px" }}>
+                      This subject has expired (expiry date: {selectedSubject.expiryDate}). Adding
+                      or importing new students is disabled.
                     </div>
                   )}
-                </div>
+                </section>
 
-                {selectedExpired && selectedSubject && (
-                  <div className="error-box" style={{ marginTop: "16px" }}>
-                    This subject has expired (expiry date: {selectedSubject.expiryDate}). Adding
-                    or importing new students is disabled.
-                  </div>
-                )}
-              </section>
-
-              {/* Middle row: Single-student add form & Bulk Excel import side-by-side */}
-              <div className="student-entry-grid">
                 <section className="workflow-card student-entry-card">
                   <div className="section-title-row">
-                    <span className="section-number">01</span>
+                    <span className="section-number">02</span>
                     <h2>Add Single Student</h2>
                   </div>
 
@@ -549,8 +638,7 @@ function AddStudent() {
                       </div>
                     )}
 
-                    <div className="workflow-actions subject-panel-actions">
-                      <span />
+                    <div className="workflow-actions student-add-actions">
                       <button
                         type="submit"
                         className="primary-button"
@@ -561,16 +649,20 @@ function AddStudent() {
                     </div>
                   </form>
                 </section>
+              </div>
 
+              {/* Row 2: Excel Import | OR | Import from Google Classroom */}
+              <div className="student-import-or-grid">
                 <section className="workflow-card student-entry-card">
                   <div className="section-title-row">
-                    <span className="section-number">02</span>
+                    <span className="section-number">03</span>
                     <h2>Import Students from Excel (.xlsx / .csv)</h2>
                   </div>
 
                   <p className="workflow-step" style={{ marginTop: 0, marginBottom: "16px" }}>
-                    Upload a roster with Roll No, Student Name, and Email columns. Duplicates
-                    are skipped automatically and invites are sent when SMTP is configured.
+                    Upload a roster with Roll No, Student Name, and Email columns. Duplicate
+                    entries are skipped automatically and enrollment notifications are sent to
+                    students.
                   </p>
 
                   <div className="bulk-import-template-row">
@@ -645,11 +737,15 @@ function AddStudent() {
                   )}
                 </section>
 
-                {/* 03: Import from Google Classroom */}
-                <section className="workflow-card student-entry-card classroom-import-card">
-                  <div className="section-title-row">
-                    <span className="section-number">03</span>
-                    <h2>Import from Google Classroom</h2>
+                <div className="or-divider-col" aria-hidden="true">
+                  <span className="or-divider-badge">OR</span>
+                </div>
+
+                {/* Import from Google Classroom */}
+                <section className="workflow-card student-entry-card classroom-card">
+                  <div className="classroom-card-header" style={{ marginBottom: "10px" }}>
+                    <ClassroomIcon size={22} />
+                    <h2 style={{ margin: 0 }}>Import from Google Classroom</h2>
                   </div>
 
                   <p className="workflow-step" style={{ marginTop: 0, marginBottom: "14px" }}>
@@ -660,13 +756,12 @@ function AddStudent() {
                   <div className="classroom-load-row">
                     <button
                       type="button"
-                      className="secondary-button"
+                      className="btn-classroom"
                       onClick={handleLoadClassrooms}
                       disabled={loadingClassrooms || selectedExpired}
                     >
-                      {loadingClassrooms
-                        ? "Loading Classrooms..."
-                        : "Load Google Classrooms"}
+                      <ClassroomIcon size={16} />
+                      {loadingClassrooms ? "Loading Classes..." : "Load Classes"}
                     </button>
                   </div>
 
@@ -739,7 +834,7 @@ function AddStudent() {
                       <span />
                       <button
                         type="submit"
-                        className="primary-button"
+                        className="btn-classroom"
                         disabled={
                           !selectedSubject ||
                           selectedExpired ||
@@ -747,6 +842,7 @@ function AddStudent() {
                           !selectedCourseId
                         }
                       >
+                        <ClassroomIcon size={16} />
                         {classroomImporting
                           ? "Fetching Students..."
                           : "Fetch Students from Classroom"}
@@ -757,17 +853,32 @@ function AddStudent() {
               </div>
 
               {/* Bottom full-width section: Enrolled Students Roster */}
-              <section className="workflow-card">
+              <section className="workflow-card" style={{ marginTop: "22px" }}>
                 <div className="section-heading">
                   <div className="section-title-row" style={{ marginBottom: 0 }}>
                     <span className="section-number">04</span>
                     <h2>Enrolled Students Roster ({sortedStudents.length})</h2>
                   </div>
-                  {selectedSubject && (
-                    <span className="stat-pill">
-                      Showing {visibleStudents.length} of {sortedStudents.length}
-                    </span>
-                  )}
+                  <div className="roster-header-actions">
+                    {selectedSubject?.classroomCourseId && (
+                      <button
+                        type="button"
+                        className="btn-classroom table-action-btn"
+                        onClick={handleSyncClassroomStatus}
+                        disabled={syncingClassroomStatus}
+                      >
+                        <ClassroomIcon size={15} />
+                        {syncingClassroomStatus
+                          ? "Syncing Status..."
+                          : "Sync Classroom Status"}
+                      </button>
+                    )}
+                    {selectedSubject && (
+                      <span className="stat-pill">
+                        Showing {visibleStudents.length} of {sortedStudents.length}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="roster-table-wrap">
@@ -813,15 +924,6 @@ function AddStudent() {
                               </td>
                               <td>
                                 <div className="student-row-actions">
-                                  {isPending && (
-                                    <button
-                                      type="button"
-                                      className="btn-accept-soft table-action-btn"
-                                      onClick={() => handleMarkAccepted(student.id)}
-                                    >
-                                      Mark Accepted
-                                    </button>
-                                  )}
                                   <button
                                     type="button"
                                     className="btn-danger-solid table-action-btn"

@@ -134,6 +134,12 @@ def sync_subject_gradebook(
             for r in submissions_by_email.values()
             if r.get("totalScore") is not None
         ]
+        if scores:
+            mean_val = round(sum(scores) / len(scores), 2)
+            average_score = int(mean_val) if float(mean_val).is_integer() else mean_val
+        else:
+            average_score = None
+
         exam_summaries.append({
             "testLabel": f"Test {idx}",
             "title": title,
@@ -148,7 +154,8 @@ def sync_subject_gradebook(
                 for r in submissions_by_email.values()
                 if r.get("submittedAt")
             ],
-            "average": round(sum(scores) / len(scores), 2) if scores else None,
+            "averageScore": average_score,
+            "average": average_score,
             "highest": max(scores) if scores else None,
             "lowest": min(scores) if scores else None,
         })

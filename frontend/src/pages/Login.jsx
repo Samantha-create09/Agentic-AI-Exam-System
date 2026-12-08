@@ -198,6 +198,31 @@ function Login() {
               {mode === "signin" ? "Sign in" : "Create account"}
             </button>
           </form>
+
+          <div className="demo-credentials-box">
+            <div className="demo-credentials-header">
+              <strong>Demo Teacher Credentials</strong>
+              <button
+                type="button"
+                className="secondary-button demo-fill-btn"
+                onClick={() => {
+                  setMode("signin");
+                  setEmail("teacher@aaes.edu");
+                  setPassword("Demo@1234");
+                }}
+              >
+                Use Demo Credentials
+              </button>
+            </div>
+            <div className="demo-credentials-details">
+              <span>
+                Email: <code>teacher@aaes.edu</code>
+              </span>
+              <span>
+                Password: <code>Demo@1234</code>
+              </span>
+            </div>
+          </div>
         </div>
       </div>
     </div>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
+import ClassroomIcon from "../components/ClassroomIcon";
 import {
   createClientId,
   isSubjectExpired,
@@ -64,6 +65,7 @@ function AddSubject() {
   const [classroomCourses, setClassroomCourses] = useState([]);
   const [loadingClassrooms, setLoadingClassrooms] = useState(false);
   const [classroomError, setClassroomError] = useState("");
+  const [classroomStatus, setClassroomStatus] = useState("");
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -130,6 +132,7 @@ function AddSubject() {
 
   async function handleLoadClassrooms() {
     setClassroomError("");
+    setClassroomStatus("");
     setLoadingClassrooms(true);
     try {
       const response = await fetch(`${API_URL}/api/classroom/courses`);
@@ -139,7 +142,22 @@ function AddSubject() {
           data.message || data.detail || "Could not load Google Classroom courses."
         );
       }
-      setClassroomCourses(Array.isArray(data.courses) ? data.courses : []);
+      const list = Array.isArray(data.courses)
+        ? data.courses
+        : Array.isArray(data)
+          ? data
+          : [];
+      setClassroomCourses(list);
+      if (list.length === 0) {
+        setClassroomStatus("No active Google Classroom courses found for your account.");
+      } else {
+        setClassroomStatus(
+          `Loaded ${list.length} Google Classroom course${list.length === 1 ? "" : "s"}.`
+        );
+        if (!subjectForm.classroomCourseId) {
+          handleSelectClassroom(list[0].id, list);
+        }
+      }
     } catch (err) {
       setClassroomError(err.message || "Could not load Google Classroom courses.");
     } finally {
@@ -147,7 +165,7 @@ function AddSubject() {
     }
   }
 
-  function handleSelectClassroom(courseId) {
+  function handleSelectClassroom(courseId, coursesList = classroomCourses) {
     if (!courseId) {
       setSubjectForm((c) => ({
         ...c,
@@ -156,12 +174,14 @@ function AddSubject() {
       }));
       return;
     }
-    const found = classroomCourses.find((cr) => cr.id === courseId);
+    const found = (coursesList || []).find((cr) => cr.id === courseId);
     const label = found
       ? `${found.name}${found.section ? ` (${found.section})` : ""}`
       : subjectForm.classroomCourseName || courseId;
     setSubjectForm((c) => ({
       ...c,
+      name: c.name.trim() ? c.name : found?.name || "",
+      courseCode: c.courseCode.trim() ? c.courseCode : found?.section || "",
       classroomCourseId: courseId,
       classroomCourseName: label,
     }));
@@ -302,8 +322,8 @@ function AddSubject() {
             </div>
           )}
 
-          <div className="add-subject-grid">
-            <section className="workflow-card subject-panel-card subjects-list-card">
+          <div className="add-subject-top-grid">
+            <section className="workflow-card subject-panel-card">
               <div className="section-title-row">
                 <span className="section-number">01</span>
                 <h2>{editingSubjectId ? "Edit Subject" : "Add a New Subject"}</h2>
@@ -378,51 +398,6 @@ function AddSubject() {
                       required
                     />
                   </label>
-
-                  <div className="full-span-field classroom-link-field">
-                    <div className="classroom-link-header">
-                      <label htmlFor="subject-classroom-select">
-                        Link Google Classroom Course (optional)
-                      </label>
-                      <button
-                        type="button"
-                        className="secondary-button table-action-btn"
-                        onClick={handleLoadClassrooms}
-                        disabled={loadingClassrooms}
-                      >
-                        {loadingClassrooms
-                          ? "Loading..."
-                          : "Load My Google Classrooms"}
-                      </button>
-                    </div>
-                    <select
-                      id="subject-classroom-select"
-                      value={subjectForm.classroomCourseId}
-                      onChange={(e) => handleSelectClassroom(e.target.value)}
-                    >
-                      <option value="">None (not linked)</option>
-                      {subjectForm.classroomCourseId &&
-                        !classroomCourses.some(
-                          (cr) => cr.id === subjectForm.classroomCourseId
-                        ) && (
-                          <option value={subjectForm.classroomCourseId}>
-                            {subjectForm.classroomCourseName ||
-                              subjectForm.classroomCourseId}
-                          </option>
-                        )}
-                      {classroomCourses.map((cr) => (
-                        <option key={cr.id} value={cr.id}>
-                          {cr.name}
-                          {cr.section ? ` (${cr.section})` : ""}
-                        </option>
-                      ))}
-                    </select>
-                    {classroomError && (
-                      <div className="error-box" style={{ marginTop: "8px" }}>
-                        {classroomError}
-                      </div>
-                    )}
-                  </div>
                 </div>
 
                 {subjectError && (
@@ -452,7 +427,86 @@ function AddSubject() {
               </form>
             </section>
 
-            <section className="workflow-card subject-panel-card subjects-list-card">
+            <div className="or-divider-col" aria-hidden="true">
+              <span className="or-divider-badge">OR</span>
+            </div>
+
+            <section className="workflow-card subject-panel-card classroom-card">
+              <div className="classroom-card-header">
+                <ClassroomIcon size={22} />
+                <div>
+                  <h2 style={{ margin: 0 }}>Link Google Classroom Course</h2>
+                  <p className="workflow-step" style={{ margin: "4px 0 0" }}>
+                    Fetch courses you teach on Google Classroom to link rosters and exam
+                    announcements, and auto-fill missing subject details.
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="subject-classroom-select">
+                  Google Classroom Course
+                </label>
+                <div className="classroom-select-row">
+                  <select
+                    id="subject-classroom-select"
+                    value={subjectForm.classroomCourseId}
+                    onChange={(e) => handleSelectClassroom(e.target.value)}
+                  >
+                    <option value="">None (not linked)</option>
+                    {subjectForm.classroomCourseId &&
+                      !classroomCourses.some(
+                        (cr) => cr.id === subjectForm.classroomCourseId
+                      ) && (
+                        <option value={subjectForm.classroomCourseId}>
+                          {subjectForm.classroomCourseName ||
+                            subjectForm.classroomCourseId}
+                        </option>
+                      )}
+                    {classroomCourses.map((cr) => (
+                      <option key={cr.id} value={cr.id}>
+                        {cr.name}
+                        {cr.section ? ` (${cr.section})` : ""}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    className="btn-classroom"
+                    onClick={handleLoadClassrooms}
+                    disabled={loadingClassrooms}
+                  >
+                    <ClassroomIcon size={16} />
+                    {loadingClassrooms ? "Loading Classes..." : "Load Classes"}
+                  </button>
+                </div>
+              </div>
+
+              {classroomStatus && (
+                <div className="notice-box" style={{ margin: 0 }}>
+                  {classroomStatus}
+                </div>
+              )}
+
+              {subjectForm.classroomCourseId && (
+                <div className="notice-box" style={{ margin: 0 }}>
+                  Linked course:{" "}
+                  <strong>
+                    {subjectForm.classroomCourseName || subjectForm.classroomCourseId}
+                  </strong>
+                </div>
+              )}
+
+              {classroomError && (
+                <div className="error-box" style={{ margin: 0 }}>
+                  {classroomError}
+                </div>
+              )}
+            </section>
+          </div>
+
+          <section className="workflow-card subject-panel-card subjects-list-card" style={{ marginTop: "22px" }}>
               <div className="section-title-row">
                 <span className="section-number">02</span>
                 <h2>Your Subjects ({sortedSubjects.length})</h2>
@@ -479,28 +533,39 @@ function AddSubject() {
                         >
                           <div className="subject-item-top">
                             <strong>{subject.name}</strong>
-                            <span className={expired ? "pill pill-coral" : "pill pill-teal"}>
-                              {expired ? "Expired" : "Active"}
+                            <div className="subject-item-badges">
+                              <span className={expired ? "pill pill-coral" : "pill pill-teal"}>
+                                {expired ? "Expired" : "Active"}
+                              </span>
+                              {subject.classroomCourseId && (
+                                <span className="pill pill-classroom">
+                                  Classroom:{" "}
+                                  {subject.classroomCourseName ||
+                                    subject.classroomCourseId}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="subject-meta-grid">
+                            <span className="subject-meta-chip">
+                              <strong>Code:</strong> {subject.courseCode || "—"}
+                            </span>
+                            <span className="subject-meta-chip">
+                              <strong>Degree:</strong> {subject.degree || "—"}
+                            </span>
+                            <span className="subject-meta-chip">
+                              <strong>Year:</strong> {subject.academicYear || "—"}
+                            </span>
+                            <span className="subject-meta-chip">
+                              <strong>Expires:</strong> {subject.expiryDate || "—"}
+                            </span>
+                            <span className="subject-meta-chip">
+                              <strong>Enrolled:</strong> {(subject.students || []).length}{" "}
+                              {(subject.students || []).length === 1 ? "student" : "students"}
                             </span>
                           </div>
-                          <div className="subject-item-meta">
-                            <span>{subject.courseCode}</span>
-                            <span>{subject.degree}</span>
-                            <span>{subject.academicYear}</span>
-                          </div>
-                          <div className="subject-item-footer">
-                            <span>Expires: {subject.expiryDate}</span>
-                            <span>{(subject.students || []).length} students</span>
-                          </div>
-                          {subject.classroomCourseId && (
-                            <div className="subject-classroom-tag">
-                              <span className="pill pill-indigo">
-                                Classroom:{" "}
-                                {subject.classroomCourseName ||
-                                  subject.classroomCourseId}
-                              </span>
-                            </div>
-                          )}
+
                           <div className="subject-item-actions">
                             <Link
                               to={`/add-student?subjectId=${encodeURIComponent(subject.id)}`}
@@ -544,7 +609,6 @@ function AddSubject() {
                 </>
               )}
             </section>
-          </div>
         </div>
       </main>
     </div>

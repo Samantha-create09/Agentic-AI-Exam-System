@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
+import ClassroomIcon from "../components/ClassroomIcon";
 import {
   extractFormId,
   findGradeSheetForSubject,
@@ -8,6 +9,7 @@ import {
   loadPublishedExams,
   loadSubjects,
   normalizeExamKey,
+  removePublishedExamRecord,
   saveGradeSheetSnapshot,
   savePublishedExams,
 } from "../utils/subjectsStorage";
@@ -177,6 +179,21 @@ function computeExamSubmissionStatus(exam, subject, gradeSheetsCache) {
   };
 }
 
+function getLatestSyncedTimestamp(cache) {
+  if (!cache || typeof cache !== "object") return null;
+  let bestMs = -1;
+  let bestIso = null;
+  for (const snap of Object.values(cache)) {
+    if (!snap?.syncedAt) continue;
+    const ms = Date.parse(snap.syncedAt);
+    if (!Number.isNaN(ms) && ms > bestMs) {
+      bestMs = ms;
+      bestIso = snap.syncedAt;
+    }
+  }
+  return bestIso;
+}
+
 function DualRemindersBox() {
   return (
     <div className="dual-reminder-box" role="status">
@@ -209,7 +226,9 @@ function PublishedExams() {
   const [expandedCards, setExpandedCards] = useState({});
   const [syncing, setSyncing] = useState(false);
   const [syncWarnings, setSyncWarnings] = useState([]);
-  const [lastSyncedAt, setLastSyncedAt] = useState(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState(() =>
+    getLatestSyncedTimestamp(loadGradeSheetsCache())
+  );
 
   const [classroomCourses, setClassroomCourses] = useState([]);
   const [loadingClassrooms, setLoadingClassrooms] = useState(false);
@@ -300,7 +319,12 @@ function PublishedExams() {
     const list = sortExamsNewestFirst(loadPublishedExams());
     setExams(list);
     savePublishedExams(list);
-    setGradeSheetsCache(loadGradeSheetsCache());
+    const cache = loadGradeSheetsCache();
+    setGradeSheetsCache(cache);
+    const latestSynced = getLatestSyncedTimestamp(cache);
+    if (latestSynced) {
+      setLastSyncedAt(latestSynced);
+    }
   }, []);
 
   const filteredExams = useMemo(() => {
@@ -353,6 +377,21 @@ function PublishedExams() {
     }
   }
 
+  function handleDeleteExam(exam) {
+    const label = exam?.title || exam?.formTitle || "this published exam";
+    const confirmed = window.confirm(
+      `Are you sure you want to delete "${label}"? This removes it from Published Exams and cached grade sheets.`
+    );
+    if (!confirmed) return;
+
+    const remaining = removePublishedExamRecord(exam, exams);
+    setExams(sortExamsNewestFirst(remaining));
+    setGradeSheetsCache(loadGradeSheetsCache());
+    if (openClassroomKey) {
+      setOpenClassroomKey(null);
+    }
+  }
+
   function handleToggleClassroomPanel(cardKey, exam, matchedSubject) {
     setOpenClassroomKey((prev) => (prev === cardKey ? null : cardKey));
     const defaultCourse =
@@ -368,11 +407,16 @@ function PublishedExams() {
       const subjLabel = matchedSubject?.name || exam.subjectName || "";
       const qCount = exam.questionCount || 0;
       const tMarks = exam.totalMarks || qCount || 0;
-      const defaultMsg =
-        `New Exam Published: ${exam.title || exam.formTitle || "Examination"}` +
-        (subjLabel ? ` (${subjLabel})` : "") +
-        (qCount ? ` — ${qCount} questions, ${tMarks} marks.` : ".") +
-        " Please sign in with your registered email and submit before the deadline.";
+      const defaultMsg = [
+        "📢 𝗡𝗘𝗪 𝗘𝗫𝗔𝗠 𝗣𝗨𝗕𝗟𝗜𝗦𝗛𝗘𝗗",
+        "",
+        `𝗘𝘅𝗮𝗺: ${exam.title || exam.formTitle || "Examination"}`,
+        ...(subjLabel ? [`𝗦𝘂𝗯𝗷𝗲𝗰𝘁: ${subjLabel}`] : []),
+        `𝗗𝗲𝘁𝗮𝗶𝗹𝘀: ${qCount} Questions · ${tMarks} Total Marks`,
+        "",
+        "𝗜𝗻𝘀𝘁𝗿𝘂𝗰𝘁𝗶𝗼𝗻𝘀:",
+        "Please sign in using your registered student email address and submit the Google Form before the deadline.",
+      ].join("\n");
       setCardMessageDrafts((prev) => ({ ...prev, [cardKey]: defaultMsg }));
     }
   }
@@ -502,7 +546,7 @@ function PublishedExams() {
               </div>
             </div>
 
-            {lastSyncedAt && syncWarnings.length === 0 && (
+            {lastSyncedAt && (
               <div className="notice-box" style={{ marginTop: "14px" }}>
                 Live Google Forms submissions synced at{" "}
                 {new Date(lastSyncedAt).toLocaleTimeString()}.
@@ -514,8 +558,6 @@ function PublishedExams() {
                 <strong>Sync notice:</strong> {syncWarnings.join(" | ")}
               </div>
             )}
-
-            <DualRemindersBox />
           </section>
 
           <section
@@ -768,89 +810,114 @@ function PublishedExams() {
                               </a>
                             </>
                           )}
-                          {exam.formUrl && (
-                            <button
-                              type="button"
-                              className="secondary-button btn-form-secondary"
-                              onClick={() =>
-                                handleToggleClassroomPanel(cardKey, exam, matchedSubject)
-                              }
-                            >
-                              {exam.classroomPostUrl
-                                ? "Re-announce to Classroom"
-                                : "Post to Classroom"}
-                            </button>
-                          )}
                           {exam.classroomPostUrl && (
                             <a
                               href={exam.classroomPostUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="secondary-button btn-form-secondary"
+                              className="btn-classroom"
                             >
+                              <ClassroomIcon size={15} />
                               View Classroom Post
                             </a>
                           )}
+                          {exam.formUrl && (
+                            <button
+                              type="button"
+                              className="btn-classroom"
+                              onClick={() =>
+                                handleToggleClassroomPanel(cardKey, exam, matchedSubject)
+                              }
+                            >
+                              <ClassroomIcon size={15} />
+                              {exam.classroomPostUrl
+                                ? "Re-announce to Classroom"
+                                : "Post to Classroom"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn-danger-solid table-action-btn"
+                            onClick={() => handleDeleteExam(exam)}
+                          >
+                            Delete
+                          </button>
                         </div>
 
                         {openClassroomKey === cardKey && (
-                          <div className="classroom-inline-panel">
-                            <div className="classroom-link-header">
+                          <div className="classroom-inline-panel classroom-card">
+                            <div className="classroom-card-header">
+                              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                                <ClassroomIcon size={20} />
+                                <strong style={{ color: "#141842" }}>
+                                  Google Classroom Announcement
+                                </strong>
+                              </div>
+                            </div>
+
+                            <div>
                               <label htmlFor={`card-classroom-${index}`}>
                                 Select Google Classroom Course
                               </label>
-                              <button
-                                type="button"
-                                className="secondary-button table-action-btn"
-                                onClick={() => handleLoadClassroomsForArchive(cardKey)}
-                                disabled={loadingClassrooms}
-                              >
-                                {loadingClassrooms ? "Loading..." : "Load Classes"}
-                              </button>
-                            </div>
-                            <select
-                              id={`card-classroom-${index}`}
-                              value={cardCourseSelections[cardKey] || ""}
-                              onChange={(e) =>
-                                setCardCourseSelections((prev) => ({
-                                  ...prev,
-                                  [cardKey]: e.target.value,
-                                }))
-                              }
-                            >
-                              <option value="">Select a Classroom course...</option>
-                              {(exam.classroomCourseId ||
-                                matchedSubject?.classroomCourseId) &&
-                                !classroomCourses.some(
-                                  (cr) =>
-                                    cr.id ===
-                                    (exam.classroomCourseId ||
-                                      matchedSubject?.classroomCourseId)
-                                ) && (
-                                  <option
-                                    value={
-                                      exam.classroomCourseId ||
-                                      matchedSubject?.classroomCourseId
-                                    }
-                                  >
-                                    {matchedSubject?.classroomCourseName ||
-                                      exam.classroomCourseId ||
-                                      matchedSubject?.classroomCourseId}{" "}
-                                    (Linked)
-                                  </option>
-                                )}
-                              {classroomCourses.map((cr) => (
-                                <option key={cr.id} value={cr.id}>
-                                  {cr.name}
-                                  {cr.section ? ` (${cr.section})` : ""}
-                                </option>
-                              ))}
-                            </select>
+                              <div className="classroom-select-row">
+                                <select
+                                  id={`card-classroom-${index}`}
+                                  value={cardCourseSelections[cardKey] || ""}
+                                  onChange={(e) =>
+                                    setCardCourseSelections((prev) => ({
+                                      ...prev,
+                                      [cardKey]: e.target.value,
+                                    }))
+                                  }
+                                >
+                                  <option value="">Select a Classroom course...</option>
+                                  {(exam.classroomCourseId ||
+                                    matchedSubject?.classroomCourseId) &&
+                                    !classroomCourses.some(
+                                      (cr) =>
+                                        cr.id ===
+                                        (exam.classroomCourseId ||
+                                          matchedSubject?.classroomCourseId)
+                                    ) && (
+                                      <option
+                                        value={
+                                          exam.classroomCourseId ||
+                                          matchedSubject?.classroomCourseId
+                                        }
+                                      >
+                                        {matchedSubject?.classroomCourseName ||
+                                          exam.classroomCourseId ||
+                                          matchedSubject?.classroomCourseId}{" "}
+                                        (Linked)
+                                      </option>
+                                    )}
+                                  {classroomCourses.map((cr) => (
+                                    <option key={cr.id} value={cr.id}>
+                                      {cr.name}
+                                      {cr.section ? ` (${cr.section})` : ""}
+                                    </option>
+                                  ))}
+                                </select>
 
-                            <label style={{ marginTop: "10px" }}>
-                              Announcement Message
+                                <button
+                                  type="button"
+                                  className="btn-classroom"
+                                  onClick={() => handleLoadClassroomsForArchive(cardKey)}
+                                  disabled={loadingClassrooms}
+                                >
+                                  <ClassroomIcon size={15} />
+                                  {loadingClassrooms ? "Loading Classes..." : "Load Classes"}
+                                </button>
+                              </div>
+                            </div>
+
+                            <div>
+                              <label htmlFor={`card-classroom-msg-${index}`}>
+                                Announcement Message
+                              </label>
                               <textarea
-                                rows={2}
+                                id={`card-classroom-msg-${index}`}
+                                rows={5}
                                 value={cardMessageDrafts[cardKey] || ""}
                                 onChange={(e) =>
                                   setCardMessageDrafts((prev) => ({
@@ -859,7 +926,7 @@ function PublishedExams() {
                                   }))
                                 }
                               />
-                            </label>
+                            </div>
 
                             {classroomStatusByKey[cardKey] && (
                               <div
@@ -868,7 +935,6 @@ function PublishedExams() {
                                     ? "notice-box"
                                     : "error-box"
                                 }
-                                style={{ marginTop: "10px" }}
                               >
                                 {classroomStatusByKey[cardKey].message}{" "}
                                 {classroomStatusByKey[cardKey].alternateLink && (
@@ -884,7 +950,7 @@ function PublishedExams() {
                               </div>
                             )}
 
-                            <div className="workflow-actions" style={{ marginTop: "12px" }}>
+                            <div className="classroom-panel-footer">
                               <button
                                 type="button"
                                 className="secondary-button table-action-btn"
@@ -894,12 +960,13 @@ function PublishedExams() {
                               </button>
                               <button
                                 type="button"
-                                className="primary-button table-action-btn"
+                                className="btn-classroom"
                                 onClick={() =>
                                   handleAnnounceExam(cardKey, exam, matchedSubject)
                                 }
                                 disabled={postingKey === cardKey}
                               >
+                                <ClassroomIcon size={15} />
                                 {postingKey === cardKey
                                   ? "Posting..."
                                   : "Send Announcement"}

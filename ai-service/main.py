@@ -200,6 +200,11 @@ class ClassroomAnnounceRequest(BaseModel):
     custom_message: str = ""
 
 
+class ClassroomSyncStatusRequest(BaseModel):
+    course_id: str
+    student_emails: list[str] = Field(default_factory=list)
+
+
 class GradebookSyncRequest(BaseModel):
     subject: dict
     students: list[dict] = Field(default_factory=list)
@@ -1092,6 +1097,17 @@ async def import_students(
                 },
                 added_students,
             )
+            failed_set = {
+                str(f.get("email") or "").strip().lower()
+                for f in (email_report.get("failed") or [])
+            }
+            delivered = bool(email_report.get("configured")) and int(email_report.get("sent") or 0) > 0
+            for st in added_students:
+                st["status"] = (
+                    "Enrolled"
+                    if delivered and st["email"].strip().lower() not in failed_set
+                    else "Pending"
+                )
         else:
             email_report = {
                 "configured": True,
@@ -1099,6 +1115,8 @@ async def import_students(
                 "failed": [],
                 "message": "Email invitations skipped.",
             }
+            for st in added_students:
+                st["status"] = "Pending"
 
         return {
             "success": True,
@@ -1214,7 +1232,7 @@ def import_classroom_students(request: ClassroomImportRequest):
                 "rollNo": "",
                 "name": st.get("name") or email.split("@", 1)[0],
                 "email": email,
-                "status": "Enrolled",
+                "status": "Accepted",
                 "invitedAt": invited_at,
             })
 
@@ -1274,6 +1292,23 @@ def announce_exam_to_classroom(request: ClassroomAnnounceRequest):
             exam_title=exam_title,
         )
         return {"success": True, "announcement": announcement}
+    except HTTPException:
+        raise
+    except (RuntimeError, FileNotFoundError, ValueError) as exc:
+        raise HTTPException(400, str(exc))
+    except Exception as exc:
+        traceback.print_exc()
+        raise HTTPException(500, str(exc))
+
+
+@app.post("/api/classroom/sync-roster-status")
+def sync_classroom_roster_status(request: ClassroomSyncStatusRequest):
+    try:
+        status_data = GoogleClassroomService().sync_course_roster_status(
+            course_id=request.course_id,
+            student_emails=request.student_emails,
+        )
+        return {"success": True, **status_data}
     except HTTPException:
         raise
     except (RuntimeError, FileNotFoundError, ValueError) as exc:

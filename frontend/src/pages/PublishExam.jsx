@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import WorkflowStepper from "../components/WorkflowStepper";
+import ClassroomIcon from "../components/ClassroomIcon";
 import {
   loadPublishedExams,
   loadPublishedGenerationIds,
@@ -156,13 +157,17 @@ function PublishExam() {
   );
 
   const defaultAnnouncementText = useMemo(() => {
-    const subjLabel = linkedSubject?.name || examSubject;
-    return (
-      `New Exam Published: ${examTitle}` +
-      (subjLabel ? ` (${subjLabel})` : "") +
-      ` — ${pendingQuestions.length} questions, ${totalMarks} marks. ` +
-      `Please sign in with your registered email and submit before the deadline.`
-    );
+    const subjLabel = linkedSubject?.name || examSubject || "";
+    return [
+      "📢 𝗡𝗘𝗪 𝗘𝗫𝗔𝗠 𝗣𝗨𝗕𝗟𝗜𝗦𝗛𝗘𝗗",
+      "",
+      `𝗘𝘅𝗮𝗺: ${examTitle || "Examination"}`,
+      ...(subjLabel ? [`𝗦𝘂𝗯𝗷𝗲𝗰𝘁: ${subjLabel}`] : []),
+      `𝗗𝗲𝘁𝗮𝗶𝗹𝘀: ${pendingQuestions.length} Questions · ${totalMarks} Total Marks`,
+      "",
+      "𝗜𝗻𝘀𝘁𝗿𝘂𝗰𝘁𝗶𝗼𝗻𝘀:",
+      "Please sign in using your registered student email address and submit the Google Form before the deadline.",
+    ].join("\n");
   }, [examTitle, linkedSubject, examSubject, pendingQuestions.length, totalMarks]);
 
   const [postToClassroom, setPostToClassroom] = useState(() =>
@@ -441,6 +446,17 @@ function PublishExam() {
                     <div className="published-banner">
                       <strong>Google Form quiz created: {publishedResult.title}</strong>
                       <div className="published-banner-links">
+                        {classroomAnnouncement?.success && classroomAnnouncement.alternateLink && (
+                          <a
+                            href={classroomAnnouncement.alternateLink}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn-classroom"
+                          >
+                            <ClassroomIcon size={18} />
+                            View Classroom Post
+                          </a>
+                        )}
                         {publishedResult.formUrl && (
                           <a
                             href={publishedResult.formUrl}
@@ -461,16 +477,6 @@ function PublishExam() {
                             Open Form Editor
                           </a>
                         )}
-                        {classroomAnnouncement?.success && classroomAnnouncement.alternateLink && (
-                          <a
-                            href={classroomAnnouncement.alternateLink}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="secondary-button"
-                          >
-                            View Classroom Post
-                          </a>
-                        )}
                         <Link to="/published-exams" className="secondary-button">
                           View All Published Exams
                         </Link>
@@ -479,17 +485,7 @@ function PublishExam() {
 
                     {classroomAnnouncement?.success && (
                       <div className="notice-box" role="status">
-                        Exam announcement posted to Google Classroom stream.{" "}
-                        {classroomAnnouncement.alternateLink && (
-                          <a
-                            href={classroomAnnouncement.alternateLink}
-                            target="_blank"
-                            rel="noreferrer"
-                            style={{ fontWeight: 700, textDecoration: "underline" }}
-                          >
-                            View Classroom Post
-                          </a>
-                        )}
+                        Exam announcement posted to Google Classroom stream.
                       </div>
                     )}
 
@@ -535,66 +531,76 @@ function PublishExam() {
 
                 {!publishedResult && (
                   <>
-                    <div className="classroom-publish-box">
-                      <label className="classroom-toggle-label">
-                        <input
-                          type="checkbox"
-                          checked={postToClassroom}
-                          onChange={(e) => setPostToClassroom(e.target.checked)}
-                        />
-                        <strong>Also post to Google Classroom</strong>
-                      </label>
+                    <div className="classroom-card">
+                      <div className="classroom-card-header">
+                        <label className="classroom-toggle-label">
+                          <input
+                            type="checkbox"
+                            checked={postToClassroom}
+                            onChange={(e) => setPostToClassroom(e.target.checked)}
+                          />
+                          <ClassroomIcon size={20} />
+                          <strong>Also post to Google Classroom</strong>
+                        </label>
+                      </div>
 
                       {postToClassroom && (
                         <div className="classroom-publish-fields">
-                          <div className="classroom-link-header">
+                          <div>
                             <label htmlFor="publish-classroom-select">
                               Google Classroom Course
                             </label>
-                            <button
-                              type="button"
-                              className="secondary-button table-action-btn"
-                              onClick={handleLoadClassrooms}
-                              disabled={loadingClassrooms}
-                            >
-                              {loadingClassrooms ? "Loading..." : "Load Classes"}
-                            </button>
-                          </div>
-                          <select
-                            id="publish-classroom-select"
-                            value={classroomCourseId}
-                            onChange={(e) => setClassroomCourseId(e.target.value)}
-                          >
-                            <option value="">Select a Classroom course...</option>
-                            {linkedSubject?.classroomCourseId &&
-                              !classroomCourses.some(
-                                (cr) => cr.id === linkedSubject.classroomCourseId
-                              ) && (
-                                <option value={linkedSubject.classroomCourseId}>
-                                  {linkedSubject.classroomCourseName ||
-                                    linkedSubject.classroomCourseId}{" "}
-                                  (Linked)
-                                </option>
-                              )}
-                            {classroomCourses.map((cr) => (
-                              <option key={cr.id} value={cr.id}>
-                                {cr.name}
-                                {cr.section ? ` (${cr.section})` : ""}
-                              </option>
-                            ))}
-                          </select>
+                            <div className="classroom-select-row">
+                              <select
+                                id="publish-classroom-select"
+                                value={classroomCourseId}
+                                onChange={(e) => setClassroomCourseId(e.target.value)}
+                              >
+                                <option value="">Select a Classroom course...</option>
+                                {linkedSubject?.classroomCourseId &&
+                                  !classroomCourses.some(
+                                    (cr) => cr.id === linkedSubject.classroomCourseId
+                                  ) && (
+                                    <option value={linkedSubject.classroomCourseId}>
+                                      {linkedSubject.classroomCourseName ||
+                                        linkedSubject.classroomCourseId}{" "}
+                                      (Linked)
+                                    </option>
+                                  )}
+                                {classroomCourses.map((cr) => (
+                                  <option key={cr.id} value={cr.id}>
+                                    {cr.name}
+                                    {cr.section ? ` (${cr.section})` : ""}
+                                  </option>
+                                ))}
+                              </select>
 
-                          <label style={{ marginTop: "10px" }}>
-                            Announcement Message
+                              <button
+                                type="button"
+                                className="btn-classroom"
+                                onClick={handleLoadClassrooms}
+                                disabled={loadingClassrooms}
+                              >
+                                <ClassroomIcon size={17} />
+                                {loadingClassrooms ? "Loading..." : "Load Classes"}
+                              </button>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label htmlFor="publish-classroom-message">
+                              Announcement Message
+                            </label>
                             <textarea
-                              rows={3}
+                              id="publish-classroom-message"
+                              rows={5}
                               value={classroomMessage}
                               onChange={(e) => setClassroomMessage(e.target.value)}
                             />
-                          </label>
+                          </div>
 
                           {classroomLoadError && (
-                            <div className="error-box" style={{ marginTop: "8px" }}>
+                            <div className="error-box" style={{ marginTop: "4px" }}>
                               {classroomLoadError}
                             </div>
                           )}

@@ -69,27 +69,35 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
         Number.isFinite(Number(rawScore));
       const score = hasScore ? Number(rawScore) : null;
       const maxMarks = parseMaxMarks(ex.totalMarks);
-      const pct =
-        score !== null ? Math.round((score / maxMarks) * 1000) / 10 : null;
+      const rawPct =
+        score !== null ? Math.round((score / maxMarks) * 1000) / 10 : 0;
+      const pct = Number.isFinite(rawPct) ? Math.min(100, Math.max(0, rawPct)) : 0;
       return {
         index: idx,
         label: ex.testLabel || `Test ${idx + 1}`,
         title: ex.title || `Test ${idx + 1}`,
         score,
         maxMarks,
-        pct: pct !== null && Number.isFinite(pct) ? pct : null,
+        pct,
+        isAbsent: !hasScore,
       };
     });
   }, [student, exams]);
 
-  const trend = useMemo(() => computeStudentTrend(points), [points]);
+  const trend = useMemo(
+    () =>
+      computeStudentTrend(
+        points.map((pt) => ({ ...pt, pct: pt.isAbsent ? null : pt.pct }))
+      ),
+    [points]
+  );
 
   // Textbook coordinate-grid SVG geometry
   const width = 700;
   const height = 290;
   const padLeft = 60;
   const padRight = 38;
-  const padTop = 30;
+  const padTop = 34;
   const padBottom = 56;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
@@ -105,14 +113,7 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
         points.length === 1
           ? padLeft + colStep
           : padLeft + (idx + 0.5) * (plotW / count);
-      const safePct =
-        pt.pct !== null && Number.isFinite(pt.pct)
-          ? Math.min(100, Math.max(0, pt.pct))
-          : null;
-      const y =
-        safePct !== null
-          ? padTop + plotH - (safePct / 100) * plotH
-          : padTop + plotH;
+      const y = padTop + plotH - (pt.pct / 100) * plotH;
       return { ...pt, x, y };
     });
   }, [points, plotW, plotH, colStep]);
@@ -124,26 +125,13 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
     return positioned.map((pt) => pt.x);
   }, [points.length, gridCols, colStep, positioned]);
 
-  const scoredPoints = useMemo(
-    () =>
-      positioned.filter(
-        (pt) => pt.pct !== null && Number.isFinite(pt.x) && Number.isFinite(pt.y)
-      ),
-    [positioned]
-  );
-
-  const zeroY = padTop + plotH;
-
+  // Connect ALL tests chronologically only when there are 2+ tests; never draw from (0,0)
   const linePointsAttr = useMemo(() => {
-    if (scoredPoints.length === 0) return "";
-    if (scoredPoints.length === 1) {
-      const p0 = scoredPoints[0];
-      return `${padLeft.toFixed(2)},${zeroY.toFixed(2)} ${p0.x.toFixed(2)},${p0.y.toFixed(2)}`;
-    }
-    return scoredPoints
+    if (positioned.length < 2) return "";
+    return positioned
       .map((pt) => `${pt.x.toFixed(2)},${pt.y.toFixed(2)}`)
       .join(" ");
-  }, [scoredPoints, padLeft, zeroY]);
+  }, [positioned]);
 
   const activePoint = hoveredIdx !== null ? positioned[hoveredIdx] : null;
   const angleLabels = points.length > 5;
@@ -197,17 +185,6 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
                   orient="auto-start-reverse"
                 >
                   <path d="M 0 1 L 10 5 L 0 9 z" fill="#374151" />
-                </marker>
-                <marker
-                  id="lineArrow"
-                  viewBox="0 0 10 10"
-                  refX="7"
-                  refY="5"
-                  markerWidth="5.5"
-                  markerHeight="5.5"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#38B2AC" />
                 </marker>
               </defs>
 
@@ -288,23 +265,21 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
                 markerEnd="url(#textbook-arrow)"
               />
 
-              {/* Connected Turquoise Line rendered behind circular markers */}
+              {/* Connected Turquoise Line rendered behind circular markers (no arrowhead on data line) */}
               {linePointsAttr && (
                 <polyline
                   points={linePointsAttr}
                   fill="none"
                   stroke="#38B2AC"
-                  strokeWidth="4.5"
+                  strokeWidth="4"
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  markerEnd="url(#lineArrow)"
                   style={{ stroke: "#38B2AC", fill: "none" }}
                 />
               )}
 
-              {/* Prominent Hollow Circular Data Markers & X-axis Labels */}
+              {/* Prominent Hollow Circular Data Markers & Labels */}
               {positioned.map((pt) => {
-                const isAbsent = pt.pct === null;
                 const isActive = hoveredIdx === pt.index;
                 const labelY = padTop + plotH + 22;
                 return (
@@ -322,25 +297,38 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
                       fill="transparent"
                       style={{ cursor: "pointer" }}
                     />
-                    {isAbsent ? (
+                    {pt.isAbsent ? (
                       <circle
                         cx={pt.x}
                         cy={pt.y}
-                        r={isActive ? 7.5 : 6}
-                        fill="#FEF2F2"
-                        stroke="#B42318"
-                        strokeWidth="2.75"
+                        r={isActive ? 7 : 6}
+                        fill="#FFFFFF"
+                        stroke="#DC2626"
+                        strokeWidth="2.5"
                         strokeDasharray="3 2"
                       />
                     ) : (
-                      <circle
-                        cx={pt.x}
-                        cy={pt.y}
-                        r={isActive ? 8 : 6.5}
-                        fill="#FFFFFF"
-                        stroke="#38B2AC"
-                        strokeWidth="3.5"
-                      />
+                      <>
+                        <circle
+                          cx={pt.x}
+                          cy={pt.y}
+                          r={isActive ? 8 : 6.5}
+                          fill="#FFFFFF"
+                          stroke="#38B2AC"
+                          strokeWidth="3.5"
+                        />
+                        <text
+                          x={pt.x}
+                          y={pt.y - 12}
+                          textAnchor="middle"
+                          fill="#0F766E"
+                          fontSize="11.5"
+                          fontWeight="700"
+                          fontFamily="Inter, sans-serif"
+                        >
+                          {pt.pct}%
+                        </text>
+                      </>
                     )}
                     <text
                       x={pt.x}
@@ -370,7 +358,7 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
               </span>
               <span className="legend-item">
                 <span className="legend-dot dot-coral" />
-                Absent / Missing
+                Absent / Missing (0%)
               </span>
             </div>
 
@@ -378,13 +366,13 @@ function StudentLineGraphPanel({ student, exams, onClose }) {
               {activePoint ? (
                 <span>
                   <strong>{activePoint.label}</strong> ({activePoint.title}):{" "}
-                  {activePoint.pct !== null
+                  {!activePoint.isAbsent
                     ? `${activePoint.score} / ${activePoint.maxMarks} (${activePoint.pct}%)`
-                    : "Absent / No submission recorded"}
+                    : "Absent (0%)"}
                 </span>
-              ) : scoredPoints.length === 1 ? (
+              ) : positioned.length === 1 ? (
                 <span>
-                  Add/sync a 2nd test to see the trend line connect across exams. Hover the marker for exact marks.
+                  Only 1 test conducted so far. Publish/sync another test to connect points across exams.
                 </span>
               ) : (
                 <span>Hover or click any test marker to inspect exact marks.</span>
@@ -560,19 +548,55 @@ function Results() {
     : "Not synced";
 
   const testSummaryCards = useMemo(() => {
-    if (gradeSheet?.exams?.length) {
-      return gradeSheet.exams;
-    }
-    return subjectExams.map((ex, idx) => ({
-      testLabel: `Test ${idx + 1}`,
-      title: ex.title || ex.formTitle || `Test ${idx + 1}`,
-      formId: extractFormId(ex),
-      formUrl: ex.formUrl || "",
-      editUrl: ex.editUrl || "",
-      totalMarks: ex.totalMarks || ex.questionCount || 1,
-      submissionsCount: null,
-      average: null,
-    }));
+    const rows = gradeSheet?.rows || [];
+    const baseExams = gradeSheet?.exams?.length
+      ? gradeSheet.exams
+      : subjectExams.map((ex, idx) => ({
+          testLabel: `Test ${idx + 1}`,
+          title: ex.title || ex.formTitle || `Test ${idx + 1}`,
+          formId: extractFormId(ex),
+          formUrl: ex.formUrl || "",
+          editUrl: ex.editUrl || "",
+          totalMarks: ex.totalMarks || ex.questionCount || 1,
+          submissionsCount: null,
+          averageScore: null,
+          average: null,
+        }));
+
+    return baseExams.map((ex, idx) => {
+      const submittedScores = rows
+        .map((r) => (Array.isArray(r.scores) ? r.scores[idx] : null))
+        .filter((s) => s !== null && s !== undefined && !Number.isNaN(Number(s)))
+        .map(Number);
+
+      const computedAvg =
+        submittedScores.length > 0
+          ? Math.round(
+              (submittedScores.reduce((sum, s) => sum + s, 0) /
+                submittedScores.length) *
+                100
+            ) / 100
+          : null;
+
+      const submissionsCount =
+        ex.submissionsCount != null
+          ? Number(ex.submissionsCount)
+          : rows.length > 0
+            ? submittedScores.length
+            : null;
+
+      const resolvedAvg =
+        submissionsCount === 0
+          ? null
+          : ex.averageScore ?? ex.average ?? computedAvg;
+
+      return {
+        ...ex,
+        submissionsCount,
+        averageScore: resolvedAvg,
+        average: resolvedAvg,
+      };
+    });
   }, [gradeSheet, subjectExams]);
 
   const filteredRows = useMemo(() => {
@@ -1032,7 +1056,11 @@ function Results() {
                       <div>
                         <span>Average marks:</span>
                         <strong>
-                          {ex.average != null ? `${ex.average} / ${ex.totalMarks}` : "—"}
+                          {ex.averageScore != null
+                            ? `${ex.averageScore} / ${ex.totalMarks}`
+                            : ex.submissionsCount === 0
+                              ? "No submissions yet"
+                              : "—"}
                         </strong>
                       </div>
                     </div>

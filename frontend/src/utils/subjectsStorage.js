@@ -148,6 +148,105 @@ export function savePublishedExams(exams) {
   sessionStorage.setItem("publishedExams", JSON.stringify(clean));
 }
 
+function examMatchesRecord(a, b) {
+  if (!a || !b) return false;
+  const fidA = extractFormId(a);
+  const fidB = extractFormId(b);
+  if (fidA && fidB && fidA === fidB) return true;
+  if (a.formUrl && b.formUrl && String(a.formUrl).trim() === String(b.formUrl).trim()) {
+    return true;
+  }
+  const titleA = String(a.title || a.formTitle || "").trim().toLowerCase();
+  const titleB = String(b.title || b.formTitle || "").trim().toLowerCase();
+  if (a.publishedAt && b.publishedAt && a.publishedAt === b.publishedAt && titleA && titleA === titleB) {
+    return true;
+  }
+  return false;
+}
+
+export function removeExamFromGradeSheetsCache(exam) {
+  if (!exam) return;
+  const cache = loadGradeSheetsCache();
+  let changed = false;
+
+  for (const [subjId, snap] of Object.entries(cache)) {
+    if (!snap || !Array.isArray(snap.exams)) continue;
+    const removeIndices = [];
+    snap.exams.forEach((ex, idx) => {
+      if (examMatchesRecord(ex, exam)) {
+        removeIndices.push(idx);
+      }
+    });
+    if (removeIndices.length === 0) continue;
+
+    changed = true;
+    const removeSet = new Set(removeIndices);
+    snap.exams = snap.exams
+      .filter((_, idx) => !removeSet.has(idx))
+      .map((ex, idx) => ({ ...ex, testLabel: `Test ${idx + 1}` }));
+
+    if (Array.isArray(snap.rows)) {
+      const maxPossibleTotal = snap.exams.reduce(
+        (sum, ex) => sum + Number(ex.totalMarks || 1),
+        0
+      );
+      snap.rows = snap.rows.map((row) => {
+        const nextScores = (row.scores || []).filter((_, idx) => !removeSet.has(idx));
+        const validScores = nextScores.filter((s) => s !== null && s !== undefined);
+        const total =
+          validScores.length > 0
+            ? validScores.reduce((sum, s) => sum + Number(s), 0)
+            : null;
+        const percentage =
+          total !== null && maxPossibleTotal > 0
+            ? Math.round((total / maxPossibleTotal) * 1000) / 10
+            : null;
+        return { ...row, scores: nextScores, total, percentage };
+      });
+    }
+
+    if (snap.submissionsByExam) {
+      const keysToDrop = [
+        normalizeExamKey(exam),
+        extractFormId(exam) ? `id:${extractFormId(exam)}` : "",
+        exam.formUrl ? `url:${String(exam.formUrl).trim()}` : "",
+        exam.title ? `title:${String(exam.title).trim().toLowerCase()}` : "",
+        exam.formTitle ? `title:${String(exam.formTitle).trim().toLowerCase()}` : "",
+      ].filter(Boolean);
+      for (const key of keysToDrop) {
+        delete snap.submissionsByExam[key];
+      }
+    }
+
+    if (snap.summary) {
+      snap.summary.testsConducted = snap.exams.length;
+    }
+    cache[subjId] = snap;
+  }
+
+  if (changed) {
+    localStorage.setItem(GRADE_SHEETS_CACHE_KEY, JSON.stringify(cache));
+  }
+}
+
+export function removePublishedExamRecord(exam, currentList) {
+  const remaining = (currentList || []).filter((item) => !examMatchesRecord(item, exam));
+  savePublishedExams(remaining);
+
+  try {
+    const rawForm = sessionStorage.getItem("publishedForm");
+    const parsedForm = rawForm ? JSON.parse(rawForm) : null;
+    if (parsedForm && examMatchesRecord(parsedForm, exam)) {
+      sessionStorage.removeItem("publishedForm");
+    }
+  } catch {
+    // ignore invalid session JSON
+  }
+
+  removeExamFromGradeSheetsCache(exam);
+  return remaining;
+}
+
 export function loadGradeSheetsCache() {
   try {
     const raw = localStorage.getItem(GRADE_SHEETS_CACHE_KEY);
@@ -163,9 +262,11 @@ export function loadGradeSheetsCache() {
 export function saveGradeSheetSnapshot(subjectId, gradeSheet, subjectMeta = {}) {
   if (!subjectId || !gradeSheet) return;
   const current = loadGradeSheetsCache();
-  const normalizedExams = (gradeSheet.exams || []).map((ex) => {
+  const normalizedExams = (gradeSheet.exams || []).map((ex, idx) => {
     const formId = extractFormId(ex);
+    const avgVal = ex.averageScore ?? ex.average ?? null;
     return {
+      testLabel: ex.testLabel || `Test ${idx + 1}`,
       formId,
       examKey: normalizeExamKey(ex),
       formUrl: String(ex.formUrl || "").trim(),
@@ -174,6 +275,10 @@ export function saveGradeSheetSnapshot(subjectId, gradeSheet, subjectMeta = {}) 
       totalMarks: Number(ex.totalMarks || 1),
       publishedAt: ex.publishedAt || "",
       submissionsCount: Number(ex.submissionsCount || 0),
+      averageScore: avgVal,
+      average: avgVal,
+      highest: ex.highest ?? null,
+      lowest: ex.lowest ?? null,
       responseTimestamps: Array.isArray(ex.responseTimestamps)
         ? ex.responseTimestamps
         : [],

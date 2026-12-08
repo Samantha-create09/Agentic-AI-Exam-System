@@ -450,6 +450,19 @@ app.post("/api/classroom/announce", async (req, res) => {
     }
 });
 
+app.post("/api/classroom/sync-roster-status", async (req, res) => {
+    try {
+        const response = await axios.post(
+            `${AI_URL}/api/classroom/sync-roster-status`,
+            req.body,
+            { headers: { "Content-Type": "application/json" }, timeout: 60000 }
+        );
+        res.status(response.status).json(response.data);
+    } catch (error) {
+        sendUpstreamError(res, error, "Could not sync Google Classroom roster status.");
+    }
+});
+
 app.use((error, req, res, next) => {
     if (error instanceof multer.MulterError) {
         const message = error.code === "LIMIT_FILE_SIZE"

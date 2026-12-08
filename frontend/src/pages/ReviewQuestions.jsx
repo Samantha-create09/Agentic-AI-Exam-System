@@ -615,6 +615,7 @@ export default function ReviewQuestions() {
                                                 <label>
                                                     Question text
                                                     <textarea
+                                                        className="rq-field-question"
                                                         rows={3}
                                                         value={question.question}
                                                         onChange={e => changeQuestion(index, "question", e.target.value)}
@@ -625,6 +626,7 @@ export default function ReviewQuestions() {
                                                     <label>
                                                         Options (one per line)
                                                         <textarea
+                                                            className="rq-field-options"
                                                             rows={4}
                                                             value={(question.options || []).join("\n")}
                                                             onChange={e => changeQuestion(
@@ -640,6 +642,7 @@ export default function ReviewQuestions() {
                                                     <label>
                                                         Correct answer
                                                         <input
+                                                            className="rq-field-answer"
                                                             value={question.correctAnswer || ""}
                                                             onChange={e => changeQuestion(index, "correctAnswer", e.target.value)}
                                                         />
@@ -647,6 +650,7 @@ export default function ReviewQuestions() {
                                                     <label>
                                                         Bloom level
                                                         <select
+                                                            className="rq-field-bloom"
                                                             value={question.bloomLevel}
                                                             onChange={e => changeQuestion(index, "bloomLevel", e.target.value)}
                                                         >
@@ -660,6 +664,7 @@ export default function ReviewQuestions() {
                                                         <label>
                                                             Accepted answers (comma-separated)
                                                             <input
+                                                                className="rq-field-answer"
                                                                 value={(question.acceptedAnswers || []).join(", ")}
                                                                 onChange={e => changeQuestion(
                                                                     index,
